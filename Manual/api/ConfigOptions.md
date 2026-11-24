@@ -68,7 +68,9 @@ target_compile_definitions(moira PUBLIC MOIRA_PRECISE_TIMING=true)
 
 - `MOIRA_EMULATE_ICACHE`
 
-  If enabled, the instruction cache of the 68020 and 68030 is emulated, including its effect on timing. If disabled, every instruction fetch goes to the bus. The caches of the 68040 are not emulated.
+  If enabled, the instruction cache of the 68020 and 68030 is emulated, including its effect on timing. A fetch that hits the cache costs no extra cycles, and a fetch that misses it costs two extra cycles to fill the cache line.
+
+  If disabled, every instruction fetch goes to the bus, and the timing is the same as with the emulated cache disabled in the CACR: like the real CPU, which fetches long words, Moira charges the two fill cycles once for each new long word. The memory access functions still receive word reads. The caches of the 68040 are not emulated.
 
   Enable to improve accuracy, disable to gain speed.
 

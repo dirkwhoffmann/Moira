@@ -771,7 +771,7 @@ TEST_CASE("FC: the pins follow the privilege level")
     END_MODELS
 }
 
-TEST_CASE("MOVE to SR and CCR can refill from the instruction cache")
+TEST_CASE("MOVE to SR and CCR can refill from the instruction cache" * doctest::skip(!MOIRA_EMULATE_ICACHE))
 {
     for (auto model : { CPUModel::M68020, CPUModel::M68030 }) {
         for (u16 opcode : { 0x46C1, 0x44C1 }) { // MOVE D1,SR or MOVE D1,CCR

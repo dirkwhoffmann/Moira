@@ -268,6 +268,10 @@ public:
     // Forgets the longword that has been fetched last
     void flushLatch() { latch = { 0xffffffff, 0xffffffff }; }
 
+    // Without cache emulation, records the longword of an instruction fetch (for timing only).
+    // Returns true if the fetch starts a new longword, i.e., if the CPU would fill the latch.
+    bool trackFetch(u32 addr) { auto base = addr & ~3u; bool fill = latch.addr != base; latch.addr = base; return fill; }
+
     // Reads an instruction word via the latch and the cache
     u16 fetch(u32 addr, bool &busAccess, u32 &phys);
 

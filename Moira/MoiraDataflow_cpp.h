@@ -875,6 +875,7 @@ Moira::readInstr(u32 addr)
         if constexpr (F & POLL) POLL_IPL;
 
         bool busAccess = true;
+        bool fill;
         u32 phys;
         u16 result;
 
@@ -883,12 +884,14 @@ Moira::readInstr(u32 addr)
             if (iCache.emulated) {
 
                 result = iCache.fetch(addr & addrMask<C>(), busAccess, phys);
+                fill = busAccess;
 
             } else {
 
-                // Without a cache, every fetch is a bus access
+                // Without a cache, every fetch is a bus access. The 68020 and 68030 fetch longwords.
                 phys = translate<C, false, Word>(addr & addrMask<C>(), getFC()) & addrMask<C>();
                 result = read16(phys);
+                fill = cpuModel < CPUModel::M68EC040 && iCache.trackFetch(addr & addrMask<C>());
             }
 
         } catch (BusError &e) {
@@ -898,11 +901,10 @@ Moira::readInstr(u32 addr)
             throw;
         }
         // The 020/030 instruction timings already include a cached fetch.
-        // Charge the cache fill on a miss, plus the existing narrow-port penalty.
-        if (busAccess) {
-            if (iCache.emulated) budget.penalty += 2;
-            if (portSize(dsack(phys)) != 4) budget.penalty += 4;
-        }
+        // Charge the fill of a longword that misses the cache, plus the narrow-port penalty.
+        // Without cache emulation, every new longword is a miss.
+        if (fill) budget.penalty += 2;
+        if (busAccess && portSize(dsack(phys)) != 4) budget.penalty += 4;
 
         return result;
 

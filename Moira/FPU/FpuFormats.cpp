@@ -378,9 +378,9 @@ FpuFormats::toPacked(FpuEnv &env, const MFloat80 &value, int k, u32 (&w)[3])
     }
 
     // Zero. A k-factor above +17 is an operand error for a zero too
-    // (MC68881UM, Table 6-2: "k-Factor > +17" for FMOVE to P).
+    // (MC68881UM, Table 6-2: "k-Factor > +17" for FMOVE to P). UAE omits it.
     if (value.isZero()) {
-        if (k > 17) env.raiseFlags(FloatFlags::INVALID);
+        if (k > 17 && compat != Compatibility::UAE) env.raiseFlags(FloatFlags::INVALID);
         w[0] = sign;
         return;
     }

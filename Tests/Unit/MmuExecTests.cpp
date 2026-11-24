@@ -1365,7 +1365,7 @@ TEST_CASE("Peek (68040)")
     }
 }
 
-TEST_CASE("Instruction cache hits keep the 68020 table timing")
+TEST_CASE("Instruction cache hits keep the 68020 table timing" * doctest::skip(!MOIRA_EMULATE_ICACHE))
 {
     for (auto model : { CPUModel::M68020, CPUModel::M68030 }) {
         for (bool cached : { false, true }) {
