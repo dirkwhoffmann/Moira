@@ -35,16 +35,37 @@ public:
     mutable int smallReads = 0;
     u8 portDsack = DSACK_16;
 
+    // The host signals a bus error when a long word is read from this address
+    // (the MMU reads its descriptors with read32), optionally with its own frame
+    // or, with berrWrite, when a word is written to it (the MMU updates the
+    // U and M bits of a descriptor with write16)
+    u32 berrAddr = 0xFFFFFFFF;
+    bool berrWrite = false;
+    bool berrCustom = false;
+    StackFrame berrFrame = {};
+
+    // Physical address that signals a bus error on any read or write
+    u32 faultAddr = 0xFFFFFFFF;
+
     u8 dsack(u32 addr) const override { return portDsack; }
-    u8 read8(u32 addr) const override { if ((addr & 0xFFFFF) >= 0x20000) smallReads++; return ram[addr & 0xFFFFF]; }
+    u8 read8(u32 addr) const override { if (addr == faultAddr) throw BusError(addr); if ((addr & 0xFFFFF) >= 0x20000) smallReads++; return ram[addr & 0xFFFFF]; }
     u16 read16(u32 addr) const override { return read8(addr) << 8 | read8(addr + 1); }
     u32 read32(u32 addr) const override
     {
+        if ((addr & 0xFFFFF) == berrAddr && !berrWrite) {
+            if (berrCustom) throw BusError(berrFrame);
+            throw BusError(addr);
+        }
+        if (addr == faultAddr) throw BusError(addr);
         if ((addr & 0xFFFFF) >= 0x20000) longReads.push_back(addr & 0xFFFFF);
         return ram[addr & 0xFFFFF] << 24 | ram[(addr + 1) & 0xFFFFF] << 16 | ram[(addr + 2) & 0xFFFFF] << 8 | ram[(addr + 3) & 0xFFFFF];
     }
-    void write8(u32 addr, u8 val) const override { ram[addr & 0xFFFFF] = val; }
-    void write16(u32 addr, u16 val) const override { write8(addr, val >> 8); write8(addr + 1, val & 0xFF); }
+    void write8(u32 addr, u8 val) const override { if (addr == faultAddr) throw BusError(addr); ram[addr & 0xFFFFF] = val; }
+    void write16(u32 addr, u16 val) const override
+    {
+        if ((addr & 0xFFFFF) == berrAddr && berrWrite) throw BusError(addr);
+        write8(addr, val >> 8); write8(addr + 1, val & 0xFF);
+    }
     void write32(u32 addr, u32 val) const override { write16(addr, val >> 16); write16(addr + 2, val & 0xFFFF); }
 
     void didEnableMMU() override { enabled++; }
@@ -1275,6 +1296,426 @@ TEST_CASE("MMU040")
     }
 }
 
+/* A bus error during a table search ends the search like an invalid
+ * descriptor. The ATC entry records it (B bit on the 68030, not resident on
+ * the 68040), and the access takes a bus error with its logical address
+ * (MC68030UM 9.4, MC68040UM 8.2.1 and 8.4.6.2).
+ */
+TEST_CASE("Bus errors during a table search")
+{
+    SUBCASE("68030 read") {
+
+        TestCPU cpu;
+        setupShortTables(cpu);
+        cpu.berrAddr = tableB + 4 * 2;              // Page descriptor of logical 0x2000
+        cpu.reg.a[0] = 0x2004;
+        cpu.run({ 0x2010 });                        // MOVE.L (A0),D0
+
+        u32 sp = cpu.reg.sp;
+        CHECK(cpu.reg.pc0 == 0x1800);
+        CHECK(cpu.read16(sp + 6) == (0xB000 | 2 * 4));
+        CHECK(cpu.read16(sp + 0x0A) == (SSW030::DF | SSW030::RW | SSW030::SIZ_L | FC::SUPERVISOR_DATA));
+        CHECK(cpu.read32(sp + 0x10) == 0x2004);    // Logical fault address
+
+        // PTESTR #5,(A0),#0 finds the ATC entry with the B bit set
+        cpu.run({ 0xF010, 0x8215 });
+        CHECK(cpu.mmu.mmu030.mmusr == 0x8400);
+    }
+
+    SUBCASE("68030 write") {
+
+        TestCPU cpu;
+        setupShortTables(cpu);
+        cpu.berrAddr = tableB + 4 * 2;
+        cpu.reg.a[0] = 0x2008;
+        cpu.reg.d[1] = 0x22222222;
+        cpu.run({ 0x2081 });                        // MOVE.L D1,(A0)
+
+        u32 sp = cpu.reg.sp;
+        CHECK(cpu.read16(sp + 6) == (0xA000 | 2 * 4));
+        CHECK(cpu.read16(sp + 0x0A) == (SSW030::DF | SSW030::SIZ_L | FC::SUPERVISOR_DATA));
+        CHECK(cpu.read32(sp + 0x10) == 0x2008);
+        CHECK(cpu.read32(0x5008) == 0);
+    }
+
+    SUBCASE("68040 read") {
+
+        TestCPU cpu(CPUModel::M68040);
+        setupTables040(cpu);
+        cpu.berrAddr = pageTable + 4 * 2;
+        cpu.reg.a[0] = 0x2004;
+        cpu.run({ 0x2010 });                        // MOVE.L (A0),D0
+
+        u32 sp = cpu.reg.sp;
+        CHECK(cpu.reg.pc0 == 0x1800);
+        CHECK(cpu.read16(sp + 6) == (0x7000 | 2 * 4));
+        CHECK(cpu.read16(sp + 0x0C) == (SSW040::ATC | SSW040::RW | SSW040::SIZ_L | FC::SUPERVISOR_DATA));
+        CHECK(cpu.read32(sp + 0x14) == 0x2004);
+    }
+
+    SUBCASE("68040 write") {
+
+        TestCPU cpu(CPUModel::M68040);
+        setupTables040(cpu);
+        cpu.berrAddr = pageTable + 4 * 2;
+        cpu.reg.a[0] = 0x2008;
+        cpu.reg.d[1] = 0x22222222;
+        cpu.run({ 0x2081 });                        // MOVE.L D1,(A0)
+
+        u32 sp = cpu.reg.sp;
+        CHECK(cpu.read16(sp + 0x0C) == (SSW040::ATC | SSW040::SIZ_L | FC::SUPERVISOR_DATA));
+        CHECK(cpu.read32(sp + 0x14) == 0x2008);
+        CHECK(cpu.read32(0x5008) == 0);
+    }
+
+    SUBCASE("The update of the U and M bits") {
+
+        // The U bit of the page descriptor is written during the search
+        TestCPU cpu030;
+        setupShortTables(cpu030);
+        cpu030.berrAddr = tableB + 4 * 2 + 2;
+        cpu030.berrWrite = true;
+        cpu030.reg.a[0] = 0x2004;
+        cpu030.run({ 0x2010 });                     // MOVE.L (A0),D0
+
+        u32 sp = cpu030.reg.sp;
+        CHECK(cpu030.reg.pc0 == 0x1800);
+        CHECK(cpu030.read32(sp + 0x10) == 0x2004);
+        CHECK(cpu030.read32(tableB + 4 * 2) == (0x5000 | 1));
+        cpu030.run({ 0xF010, 0x8215 });             // PTESTR #5,(A0),#0
+        CHECK(cpu030.mmu.mmu030.mmusr == 0x8400);
+
+        // A write access sets U and M
+        TestCPU cpu030w;
+        setupShortTables(cpu030w);
+        cpu030w.berrAddr = tableB + 4 * 2 + 2;
+        cpu030w.berrWrite = true;
+        cpu030w.reg.a[0] = 0x2008;
+        cpu030w.run({ 0x2081 });                    // MOVE.L D1,(A0)
+
+        sp = cpu030w.reg.sp;
+        CHECK(cpu030w.reg.pc0 == 0x1800);
+        CHECK(cpu030w.read32(sp + 0x10) == 0x2008);
+
+        TestCPU cpu040(CPUModel::M68040);
+        setupTables040(cpu040);
+        cpu040.berrAddr = pageTable + 4 * 2 + 2;
+        cpu040.berrWrite = true;
+        cpu040.reg.a[0] = 0x2004;
+        cpu040.run({ 0x2010 });                     // MOVE.L (A0),D0
+
+        sp = cpu040.reg.sp;
+        CHECK(cpu040.reg.pc0 == 0x1800);
+        CHECK(cpu040.read16(sp + 0x0C) == (SSW040::ATC | SSW040::RW | SSW040::SIZ_L | FC::SUPERVISOR_DATA));
+        CHECK(cpu040.read32(sp + 0x14) == 0x2004);
+
+        TestCPU cpu040w(CPUModel::M68040);
+        setupTables040(cpu040w);
+        cpu040w.berrAddr = pageTable + 4 * 2 + 2;
+        cpu040w.berrWrite = true;
+        cpu040w.reg.a[0] = 0x2008;
+        cpu040w.reg.d[1] = 0x22222222;
+        cpu040w.run({ 0x2081 });                    // MOVE.L D1,(A0)
+
+        sp = cpu040w.reg.sp;
+        CHECK(cpu040w.reg.pc0 == 0x1800);
+        CHECK(cpu040w.read16(sp + 0x0C) == (SSW040::ATC | SSW040::SIZ_L | FC::SUPERVISOR_DATA));
+        CHECK(cpu040w.read32(sp + 0x14) == 0x2008);
+        CHECK(cpu040w.read32(0x5008) == 0);
+    }
+
+    SUBCASE("The upper table levels") {
+
+        // The descriptor is read (first pass), or its U bit is written (second pass)
+        for (bool write : { false, true }) {
+
+            // Table descriptor of logical 0x400000
+            TestCPU cpu030;
+            setupShortTables(cpu030);
+            cpu030.write32(tableA + 4, tableB | 2);
+            cpu030.berrAddr = tableA + 4 + (write ? 2 : 0);
+            cpu030.berrWrite = write;
+            cpu030.reg.a[0] = 0x402004;
+            cpu030.run({ 0x2010 });                 // MOVE.L (A0),D0
+
+            CHECK(cpu030.reg.pc0 == 0x1800);
+            CHECK(cpu030.read32(cpu030.reg.sp + 0x10) == 0x402004);
+            cpu030.run({ 0xF010, 0x8215 });         // PTESTR #5,(A0),#0
+            CHECK(cpu030.mmu.mmu030.mmusr == 0x8400);
+
+            // Root descriptor of logical 0x2000000
+            TestCPU root040(CPUModel::M68040);
+            setupTables040(root040);
+            root040.write32(rootTable + 4, pointerTable | 2);
+            root040.berrAddr = rootTable + 4 + (write ? 2 : 0);
+            root040.berrWrite = write;
+            root040.reg.a[0] = 0x2002004;
+            root040.run({ 0x2010 });
+
+            u32 sp = root040.reg.sp;
+            CHECK(root040.reg.pc0 == 0x1800);
+            CHECK(root040.read16(sp + 0x0C) == (SSW040::ATC | SSW040::RW | SSW040::SIZ_L | FC::SUPERVISOR_DATA));
+            CHECK(root040.read32(sp + 0x14) == 0x2002004);
+
+            // Pointer descriptor of logical 0x40000
+            TestCPU pointer040(CPUModel::M68040);
+            setupTables040(pointer040);
+            pointer040.write32(pointerTable + 4, pageTable | 2);
+            pointer040.berrAddr = pointerTable + 4 + (write ? 2 : 0);
+            pointer040.berrWrite = write;
+            pointer040.reg.a[0] = 0x42004;
+            pointer040.run({ 0x2010 });
+
+            sp = pointer040.reg.sp;
+            CHECK(pointer040.reg.pc0 == 0x1800);
+            CHECK(pointer040.read16(sp + 0x0C) == (SSW040::ATC | SSW040::RW | SSW040::SIZ_L | FC::SUPERVISOR_DATA));
+            CHECK(pointer040.read32(sp + 0x14) == 0x42004);
+        }
+    }
+
+    SUBCASE("The entry stays in the ATC") {
+
+        TestCPU cpu030;
+        setupShortTables(cpu030);
+        cpu030.write32(0x5004, 0xCAFEBABE);
+        cpu030.berrAddr = tableB + 4 * 2;
+        cpu030.reg.a[0] = 0x2004;
+        cpu030.run({ 0x2010 });                     // MOVE.L (A0),D0
+        CHECK(cpu030.reg.pc0 == 0x1800);
+
+        // The next access faults on the entry, without a new search
+        cpu030.berrAddr = 0xFFFFFFFF;
+        cpu030.run({ 0x2010 });
+        CHECK(cpu030.reg.pc0 == 0x1800);
+        CHECK(cpu030.read32(cpu030.reg.sp + 0x10) == 0x2004);
+
+        // After PFLUSHA, the tables are searched again
+        cpu030.run({ 0xF000, 0x2400 });
+        cpu030.run({ 0x2010 });
+        CHECK(cpu030.reg.d[0] == 0xCAFEBABE);
+
+        TestCPU cpu040(CPUModel::M68040);
+        setupTables040(cpu040);
+        cpu040.write32(0x5004, 0xCAFEBABE);
+        cpu040.berrAddr = pageTable + 4 * 2;
+        cpu040.reg.a[0] = 0x2004;
+        cpu040.run({ 0x2010 });
+        CHECK(cpu040.reg.pc0 == 0x1800);
+
+        cpu040.berrAddr = 0xFFFFFFFF;
+        cpu040.run({ 0x2010 });
+        CHECK(cpu040.reg.pc0 == 0x1800);
+        CHECK(cpu040.read32(cpu040.reg.sp + 0x14) == 0x2004);
+
+        cpu040.run({ 0xF518 });                     // PFLUSHA
+        cpu040.run({ 0x2010 });
+        CHECK(cpu040.reg.d[0] == 0xCAFEBABE);
+    }
+
+    SUBCASE("68030 pipe stages") {
+
+        /* The bus fault frame of the 68030 carries the pipe stages C and B.
+         * The access to the invalid page 0x3000 faults while stage B (0x2000)
+         * lies on the page whose descriptor takes the bus error.
+         */
+        TestCPU cpu;
+        setupShortTables(cpu);
+        cpu.write16(0x1FFC, 0x2010);                // MOVE.L (A0),D0
+        cpu.write16(0x1FFE, 0x4E71);
+        cpu.write16(0x5000, 0x4E71);
+        cpu.berrAddr = tableB + 4 * 2;
+        cpu.reg.a[0] = 0x3004;
+        cpu.jump(0x1FFC);
+        cpu.execute();
+
+        u32 sp = cpu.reg.sp;
+        CHECK(!cpu.isHalted());
+        CHECK(cpu.reg.pc0 == 0x1800);
+        CHECK(cpu.read16(sp + 6) == (0xB000 | 2 * 4));
+        CHECK(cpu.read32(sp + 0x10) == 0x3004);
+        CHECK(cpu.read16(sp + 0x0C) == 0x4E71);     // Stage C
+        CHECK(cpu.read16(sp + 0x0E) == 0);          // Stage B
+
+        // PTESTR #6,(A0),#0 finds the entry of the stage's page
+        cpu.reg.a[0] = 0x2000;
+        cpu.run({ 0xF010, 0x8216 });
+        CHECK(cpu.mmu.mmu030.mmusr == 0x8400);
+    }
+
+    SUBCASE("MMU::translate") {
+
+        TestCPU cpu030;
+        setupShortTables(cpu030);
+        cpu030.berrAddr = tableB + 4 * 2;
+        CHECK(!cpu030.mmu.translate(0x2004, FC::SUPERVISOR_DATA, false).has_value());
+
+        TestCPU cpu040(CPUModel::M68040);
+        setupTables040(cpu040);
+        cpu040.berrAddr = pageTable + 4 * 2;
+        CHECK(!cpu040.mmu.translate(0x2004, FC::SUPERVISOR_DATA, false).has_value());
+    }
+
+    SUBCASE("A frame supplied by the host is passed on") {
+
+        TestCPU cpu030;
+        setupShortTables(cpu030);
+        cpu030.berrAddr = tableB + 4 * 2;
+        cpu030.berrCustom = true;
+        cpu030.berrFrame.addr = 0xABCDE;
+        cpu030.berrFrame.ssw = SSW030::DF | SSW030::RW | SSW030::SIZ_B | FC::USER_DATA;
+        cpu030.reg.a[0] = 0x2004;
+        cpu030.run({ 0x2010 });                     // MOVE.L (A0),D0
+
+        u32 sp = cpu030.reg.sp;
+        CHECK(cpu030.read16(sp + 0x0A) == (SSW030::DF | SSW030::RW | SSW030::SIZ_B | FC::USER_DATA));
+        CHECK(cpu030.read32(sp + 0x10) == 0xABCDE);
+
+        TestCPU cpu040(CPUModel::M68040);
+        setupTables040(cpu040);
+        cpu040.berrAddr = pageTable + 4 * 2;
+        cpu040.berrCustom = true;
+        cpu040.berrFrame.addr = 0xABCDE;
+        cpu040.berrFrame.ssw = SSW040::RW | SSW040::SIZ_B | FC::USER_DATA;
+        cpu040.reg.a[0] = 0x2004;
+        cpu040.run({ 0x2010 });                     // MOVE.L (A0),D0
+
+        sp = cpu040.reg.sp;
+        CHECK(cpu040.read16(sp + 0x0C) == (SSW040::RW | SSW040::SIZ_B | FC::USER_DATA));
+        CHECK(cpu040.read32(sp + 0x14) == 0xABCDE);
+    }
+}
+
+/* The host signals a bus error at a physical address. The 68040 stacks the
+ * logical address of the access in the fault address field. It is a physical
+ * address only for cache pushes (MC68040UM 8.4.6.4).
+ */
+TEST_CASE("Host bus errors stack the logical address (68040)")
+{
+    SUBCASE("Data read") {
+
+        TestCPU cpu(CPUModel::M68040);
+        setupTables040(cpu);
+        cpu.faultAddr = 0x5100;                     // Logical 0x2100
+        cpu.reg.a[0] = 0x2100;
+        cpu.run({ 0x3010 });                        // MOVE.W (A0),D0
+
+        u32 sp = cpu.reg.sp;
+        CHECK(cpu.read16(sp + 6) == (0x7000 | 2 * 4));
+        CHECK(cpu.read16(sp + 0x0C) == (SSW040::RW | SSW040::SIZ_W | FC::SUPERVISOR_DATA));
+        CHECK(cpu.read32(sp + 0x08) == 0x2100);     // Effective address
+        CHECK(cpu.read32(sp + 0x14) == 0x2100);     // Fault address
+    }
+
+    SUBCASE("Byte read") {
+
+        TestCPU cpu(CPUModel::M68040);
+        setupTables040(cpu);
+        cpu.faultAddr = 0x5100;
+        cpu.reg.a[0] = 0x2100;
+        cpu.run({ 0x1010 });                        // MOVE.B (A0),D0
+
+        u32 sp = cpu.reg.sp;
+        CHECK(cpu.read16(sp + 0x0C) == (SSW040::RW | SSW040::SIZ_B | FC::SUPERVISOR_DATA));
+        CHECK(cpu.read32(sp + 0x14) == 0x2100);     // Fault address
+    }
+
+    SUBCASE("Data read (68LC040)") {
+
+        TestCPU cpu(CPUModel::M68LC040);
+        setupTables040(cpu);
+        cpu.faultAddr = 0x5100;
+        cpu.reg.a[0] = 0x2100;
+        cpu.run({ 0x3010 });                        // MOVE.W (A0),D0
+
+        u32 sp = cpu.reg.sp;
+        CHECK(cpu.read16(sp + 0x0C) == (SSW040::RW | SSW040::SIZ_W | FC::SUPERVISOR_DATA));
+        CHECK(cpu.read32(sp + 0x14) == 0x2100);     // Fault address
+    }
+
+    SUBCASE("Data write") {
+
+        TestCPU cpu(CPUModel::M68040);
+        setupTables040(cpu);
+        cpu.faultAddr = 0x5100;
+        cpu.reg.a[0] = 0x2100;
+        cpu.reg.d[1] = 0x1234;
+        cpu.run({ 0x3081 });                        // MOVE.W D1,(A0)
+
+        u32 sp = cpu.reg.sp;
+        CHECK(cpu.read16(sp + 0x0C) == (SSW040::SIZ_W | FC::SUPERVISOR_DATA));
+        CHECK(cpu.read32(sp + 0x14) == 0x2100);     // Fault address
+        CHECK(cpu.read32(sp + 0x18) == 0x2100);     // WB3A
+        CHECK(cpu.read32(sp + 0x1C) == 0x1234);     // WB3D
+    }
+
+    SUBCASE("Instruction fetch") {
+
+        // The FA field contains the logical address of the prefetch (MC68040UM 8.4.6.7)
+        TestCPU cpu(CPUModel::M68040);
+        setupTables040(cpu);
+        cpu.faultAddr = 0x5100;
+        cpu.reg.a[0] = 0x2100;
+        cpu.run({ 0x4ED0 });                        // JMP (A0), the fetch at the target fails
+
+        u32 sp = cpu.reg.sp;
+        CHECK(cpu.read16(sp + 0x0C) == (SSW040::RW | SSW040::SIZ_W | FC::SUPERVISOR_PROG));
+        CHECK(cpu.read32(sp + 0x14) == 0x2100);     // Fault address
+    }
+
+    SUBCASE("Table search") {
+
+        // The bus error hits the page descriptor of logical page 0x2000
+        TestCPU cpu(CPUModel::M68040);
+        setupTables040(cpu);
+        cpu.faultAddr = pageTable + 4 * 2;
+        cpu.reg.a[0] = 0x2100;
+        cpu.run({ 0x3010 });                        // MOVE.W (A0),D0
+
+        CHECK(cpu.read32(cpu.reg.sp + 0x14) == 0x2100);
+    }
+
+    // Moira splits an access to a narrow port into several bus cycles (the 68040
+    // itself has no dynamic bus sizing, MC68040UM 7.2). The fault address stays
+    // the initial address of the access (MC68040UM 8.4.6.4).
+    SUBCASE("8-bit port") {
+
+        TestCPU cpu(CPUModel::M68040);
+        cpu.write32(2 * 4, 0x1800);
+        cpu.portDsack = DSACK_8;
+        cpu.faultAddr = 0x2101;
+        cpu.reg.a[0] = 0x2100;
+        cpu.run({ 0x3010 });                        // MOVE.W (A0),D0, the second byte fails
+
+        CHECK(cpu.read32(cpu.reg.sp + 0x14) == 0x2100);
+    }
+
+    SUBCASE("16-bit port") {
+
+        TestCPU cpu(CPUModel::M68040);
+        cpu.write32(2 * 4, 0x1800);
+        cpu.faultAddr = 0x2102;
+        cpu.reg.a[0] = 0x2100;
+        cpu.run({ 0x2010 });                        // MOVE.L (A0),D0, the second word fails
+
+        CHECK(cpu.read32(cpu.reg.sp + 0x14) == 0x2100);
+    }
+
+    // The 68030 frame keeps the address the host has signaled
+    SUBCASE("68030") {
+
+        TestCPU cpu(CPUModel::M68030);
+        setupShortTables(cpu);
+        cpu.faultAddr = 0x5100;                     // Logical 0x2100
+        cpu.reg.a[0] = 0x2100;
+        cpu.run({ 0x3010 });                        // MOVE.W (A0),D0
+
+        u32 sp = cpu.reg.sp;
+        CHECK(cpu.read16(sp + 6) == (0xB000 | 2 * 4));
+        CHECK(cpu.read16(sp + 0x0A) == (SSW030::DF | SSW030::RW | SSW030::SIZ_W | FC::SUPERVISOR_DATA));
+        CHECK(cpu.read32(sp + 0x10) == 0x5100);     // Fault address
+    }
+}
+
 /* peek() translates an address like the CPU, but without side effects. It is
  * meant for debuggers, which must not change the state of the emulated machine.
  */
@@ -1393,6 +1834,74 @@ TEST_CASE("Instruction cache hits keep the 68020 table timing" * doctest::skip(!
             // With the cache disabled this aligned loop fills five longwords.
             CHECK(cpu.longReads.size() == (cached ? 0 : 100 * 5));
             CHECK(cpu.getClock() - start == 100 * (8 * 2 + 6 + (cached ? 0 : 5 * 2)));
+        }
+    }
+}
+
+TEST_CASE("An expired DBcc refills from the instruction cache")
+{
+    enum { Warm, Cold, Disabled };
+
+    for (auto model : { CPUModel::M68020, CPUModel::M68EC020, CPUModel::M68030, CPUModel::M68EC030 }) {
+        for (u8 port : { DSACK_32, DSACK_16 }) {
+            for (u32 dbf : { dataBase + 2, dataBase + 4 }) {
+                for (int cache : { Warm, Cold, Disabled }) {
+                    CAPTURE(int(model));
+                    CAPTURE(int(port));
+                    CAPTURE(dbf);
+                    CAPTURE(cache);
+                    TestCPU cpu(model);
+                    cpu.portDsack = port;
+                    cpu.setCACR(cache == Disabled ? 0 : CACR::E);
+
+                    // (NOP;) MOVEQ #count,D0; DBF D0,*; NOP; BRA.S back
+                    for (u32 a = dataBase; a < dbf - 2; a += 2) cpu.write16(a, 0x4E71);
+                    cpu.write16(dbf - 2, cache == Cold ? 0x7000 : 0x7001);
+                    cpu.write16(dbf, 0x51C8);
+                    cpu.write16(dbf + 2, 0xFFFE);
+                    cpu.write16(dbf + 4, 0x4E71);
+                    cpu.write16(dbf + 6, u16(0x6000 | u8(dataBase - (dbf + 8))));
+                    cpu.jump(dataBase);
+
+                    // Run up to the expired DBF: in the first pass if the cache
+                    // shall be cold, after one pass through the program otherwise
+                    int nops = (dbf - 2 - dataBase) / 2;
+                    int steps = cache == Cold ? nops + 1 : 2 * nops + 7;
+                    for (int i = 0; i < steps; i++) cpu.execute();
+                    REQUIRE(cpu.getPC0() == dbf);
+                    REQUIRE(cpu.getD(0) == 0);
+
+                    cpu.longReads.clear();
+                    cpu.smallReads = 0;
+                    auto clock = cpu.getClock();
+                    cpu.execute();
+                    REQUIRE(cpu.getPC0() == dbf + 4);
+
+                    // The extra access is a pipeline refill (MC68030UM 12.7.1), which
+                    // the tables count as an instruction access: (0/3/0), and none in
+                    // the cache case (MC68020UM 8.2.15, MC68030UM 11.6.15). Without a
+                    // cache hit, the word comes from the latch at 4n+2 (MC68020UM 1.6,
+                    // MC68030UM 11.2.2) and from the bus at 4n. The refetch reads that
+                    // longword again if the cache is disabled.
+                    size_t fetches = cache == Warm ? 0 : cache == Cold ? 1 : 2;
+
+                    if (port == DSACK_32) {
+                        CHECK(cpu.longReads.size() == fetches);
+                        CHECK(cpu.smallReads == 0);
+                        if (cache == Disabled && (dbf & 3) == 0 && cpu.longReads.size() == 2) {
+                            CHECK(cpu.longReads[0] == dbf + 4);
+                            CHECK(cpu.longReads[1] == dbf + 4);
+                        }
+                    } else {
+                        CHECK(cpu.longReads.empty());
+                        CHECK(cpu.smallReads == 4 * int(fetches));
+                    }
+
+                    // MC68020UM 8.2.15: 10 clocks, in the worst case too. The 68030
+                    // figure without a cache hit (13, MC68030UM 11.6.15) is not modelled.
+                    CHECK(cpu.getClock() - clock == 10);
+                }
+            }
         }
     }
 }

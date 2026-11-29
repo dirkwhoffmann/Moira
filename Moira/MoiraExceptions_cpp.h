@@ -356,14 +356,15 @@ static inline bool hasIndexedOperand(u16 ird)
 }
 
 template <Core C> void
-Moira::writeStackFrame1011UAE(u16 sr, u16 nr, u32 pc, u16 ssw, u32 addr, u32 end, bool write)
+Moira::writeStackFrame1011UAE(u16 sr, u16 nr, u32 pc, u16 ssw, u32 addr, u32 end, bool write, u32 dataOut)
 {
     u16 stageC = 0, stageB = 0;
     if (nr == 2 && !write) {
         stageC = peekInstr((end + 2) & addrMask<C>());
         stageB = peekInstr((end + 4) & addrMask<C>());
     }
-    writeStackFrame1011<C>(sr, 0, pc, nr, ssw, addr, 0, stageC, stageB);
+    // The data output buffer holds the value of a faulting write (MC68020UM 6.2.2)
+    writeStackFrame1011<C>(sr, 0, pc, nr, ssw, addr, write ? dataOut : 0, stageC, stageB);
 }
 
 template <Core C> void
@@ -443,9 +444,6 @@ template <Core C> void
 Moira::execBusError(StackFrame frame, int delay, const Registers *saved)
 {
     u16 status = getSR();
-
-    // UAE stacks a fixed special status word on the 68020 (read, word, function code)
-    u16 uaeSsw = 0x60 | (getFC() & 7);
 
     // Inform the delegate
     willExecute(M68kException::BUS_ERROR, 2);
@@ -553,8 +551,7 @@ Moira::execBusError(StackFrame frame, int delay, const Registers *saved)
         if (ix && move && frame.write && indexed(srcMode, srcReg)) {
             if (dstMode == 5 || (dstMode == 7 && dstReg <= 1)) pc -= 2;
         }
-        u16 ssw = compat == Compatibility::UAE ? uaeSsw : frame.ssw;
-        writeStackFrame1011UAE<C>(status, 2, pc, ssw, frame.addr, end, frame.write);
+        writeStackFrame1011UAE<C>(status, 2, pc, frame.ssw, frame.addr, end, frame.write, frame.data);
 
         // Remember how to restart the instruction
         restart.valid = saved != nullptr;
@@ -949,8 +946,8 @@ Moira::execException(M68kException exc, int nr)
             // Clear any pending trace event
             flags &= ~State::TRACE_EXC;
 
-            // Write stack frame
-            writeStackFrame0000<C>(status, reg.pc - 2, vector);
+            // Write stack frame (the PC of the instruction that detected the error, MC68040UM 8.2.7)
+            writeStackFrame0000<C>(status, reg.pc0, vector);
 
             // Branch to exception handler
             jumpToVector<C, AE_SET_CB3>(vector);
