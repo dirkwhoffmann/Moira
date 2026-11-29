@@ -64,6 +64,17 @@ Cache::flush()
 }
 
 void
+Cache::copyContents(const Cache &other)
+{
+    for (int i = 0; i < capacity; i++) {
+
+        data[i] = other.data[i];
+        tags[i] = other.tags[i];
+        valid[i] = other.valid[i];
+    }
+}
+
+void
 Cache::invalidate(u32 addr)
 {
     valid[slot(addr)] = false;

@@ -228,6 +228,29 @@ protected:
 
 
     //
+    // Saving and restoring the contents
+    //
+
+public:
+
+    /* The functions below let the application clone a CPU or save its state
+     * in a snapshot. They cover the cached longwords, the tags and the valid
+     * bits. The layout is derived from the CPU model, and the active and
+     * frozen flags are derived from CACR. Call refresh() after CACR has been
+     * restored.
+     */
+
+    // Copies the contents of another cache
+    void copyContents(const Cache &other);
+
+    // Passes the contents to a worker that implements operator<< for integral types
+    template <class W> void serializeContents(W &worker)
+    {
+        for (int i = 0; i < capacity; i++) worker << data[i] << tags[i] << valid[i];
+    }
+
+
+    //
     // Delegates
     //
     
@@ -274,6 +297,16 @@ public:
 
     // Reads an instruction word via the latch and the cache
     u16 fetch(u32 addr, bool &busAccess, u32 &phys);
+
+    // Copies the contents of another instruction cache, including the latch
+    void copyContents(const ICache &other) { Cache::copyContents(other); latch = other.latch; }
+
+    // Passes the contents to a worker, including the latch (see Cache::serializeContents())
+    template <class W> void serializeContents(W &worker)
+    {
+        Cache::serializeContents(worker);
+        worker << latch.addr << latch.data;
+    }
 
 private:
 

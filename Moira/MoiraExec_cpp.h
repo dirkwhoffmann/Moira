@@ -2335,7 +2335,7 @@ Moira::execDbcc(u16 opcode)
             if (!cond<I>()) {
 
                 int dn = _____________xxx(opcode);
-                u32 newpc = U32_ADD(reg.pc, -4);
+                u32 newpc = U32_ADD(reg.pc, -2);
                 bool takeBranch = readD<Word>(dn) != 0;
 
                 if (misalignedPC<C>(newpc)) {
@@ -3578,7 +3578,8 @@ Moira::execMovemEaRg(u16 opcode)
     }
 
     // MAME does not read ahead, it reads one word too many at the end. UAE neither reads ahead nor too far.
-    if constexpr (S == Long && compat != Compatibility::MAME && compat != Compatibility::UAE) (void)read<C, AddrSpace::DATA, Word>(ea);
+    constexpr bool readAhead = S == Long && compat != Compatibility::MAME && compat != Compatibility::UAE;
+    if constexpr (readAhead) (void)read<C, AddrSpace::DATA, Word>(ea);
 
     if constexpr (C == Core::C68000) {
 
@@ -3601,8 +3602,8 @@ Moira::execMovemEaRg(u16 opcode)
             ea += S;
         }
 
-        // The 68000 reads one word too many
-        (void)read<C, isPrgMode(M) ? AddrSpace::PROG : AddrSpace::DATA, Word, AE_INC_PC>(ea);
+        // The 68000 reads one word too many (unless it has read ahead)
+        if constexpr (!readAhead) (void)read<C, isPrgMode(M) ? AddrSpace::PROG : AddrSpace::DATA, Word, AE_INC_PC>(ea);
         
         if constexpr (M == Mode::PI) writeA(src, ea);
 
@@ -3654,7 +3655,7 @@ Moira::execMovemRgEa(u16 opcode)
 
         // MAME does not decrement the stacked PC if the mask refill fails
         if constexpr (C == Core::C68000) {
-            e.stackFrame.pc += M == Mode::IX ? -2 : (M == Mode::AI || M == Mode::PI || M == Mode::PD) ? 2 : 0;
+            e.stackFrame.pc = U32_ADD(e.stackFrame.pc, M == Mode::IX ? -2 : (M == Mode::AI || M == Mode::PI || M == Mode::PD) ? 2 : 0);
         }
         throw;
     }

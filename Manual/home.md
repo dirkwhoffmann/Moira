@@ -4,7 +4,7 @@ title: Moira
 hero:
   name: Moira 68k
   text: CPU emulator
-  tagline: v6.0
+  tagline: v6.0 Beta
   image:
     light: /icon.png
     dark: /icon-dark.png
