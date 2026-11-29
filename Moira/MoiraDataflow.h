@@ -176,6 +176,10 @@ template <Flags F = 0> StackFrame makeFrame(u32 addr);
 // addr is the logical address of the access, the fault address of a 68040.
 template <Size S, bool W> void completeBusError(BusError &e, u32 addr, bool instructionFetch = false);
 
+// Checks whether an access completes a faulted data cycle (68030). If so, a
+// read returns the value supplied by the bus error handler in val.
+template <Size S, bool W> bool completesDataCycle(u32 addr, u32 &val);
+
 // Creates an address error that is raised before the bus cycle has started
 template <Core C> AddressError earlyAddressError(const StackFrame &frame);
 

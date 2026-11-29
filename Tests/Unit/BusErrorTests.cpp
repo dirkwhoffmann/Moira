@@ -566,6 +566,106 @@ TEST_CASE("An instruction is restarted after a failing prefetch")
     }
 }
 
+/* If the bus error handler clears the DF bit in the special status word, the
+ * 68030 does not rerun the faulted data cycle. A read takes its value from the
+ * data input buffer of the frame, and a write is regarded as done
+ * (MC68030UM 8.2.1). The handlers below leave the cause of the fault in place.
+ */
+static void installCompletingHandler(TestCPU &cpu, u32 value)
+{
+    u32 addr = TestCPU::handler;
+    for (u16 w : { u16(0x026F), u16(0xFEFF), u16(0x000A),       // ANDI.W #$FEFF,$A(A7)   (clear DF)
+                   u16(0x2F7C), u16(value >> 16), u16(value & 0xFFFF), u16(0x002C), // MOVE.L #value,$2C(A7) (DIB)
+                   u16(0x4E73) }) {                             // RTE
+        cpu.poke16(addr, w); addr += 2;
+    }
+}
+
+TEST_CASE("A 68030 bus error handler can complete a faulted read")
+{
+    SUBCASE("Long word") {
+
+        TestCPU cpu(CPUModel::M68030);
+        installCompletingHandler(cpu, 0xDEADF00D);
+        cpu.faultAddr = 0x2000;
+        cpu.setA(0, 0x2000);
+        cpu.run({ 0x2010 });                            // MOVE.L (A0),D0
+
+        for (int i = 0; i < 3; i++) cpu.execute();      // Handler
+        cpu.execute();                                  // MOVE.L (A0),D0 (restarted)
+
+        CHECK(!cpu.isHalted());
+        CHECK(cpu.getD(0) == 0xDEADF00D);
+        CHECK(cpu.getPC0() == TestCPU::codeStart + 2);
+    }
+
+    SUBCASE("Word (right-justified)") {
+
+        TestCPU cpu(CPUModel::M68030);
+        installCompletingHandler(cpu, 0xDEADF00D);
+        cpu.faultAddr = 0x2000;
+        cpu.setA(0, 0x2000);
+        cpu.setD(0, 0x11111111);
+        cpu.run({ 0x3010 });                            // MOVE.W (A0),D0
+
+        for (int i = 0; i < 4; i++) cpu.execute();      // Handler, MOVE.W (A0),D0 (restarted)
+
+        CHECK(cpu.getD(0) == 0x1111F00D);
+        CHECK(cpu.getPC0() == TestCPU::codeStart + 2);
+    }
+
+    SUBCASE("The completion applies to the faulted access only") {
+
+        TestCPU cpu(CPUModel::M68030);
+        installCompletingHandler(cpu, 0xDEADF00D);
+        cpu.faultAddr = 0x2000;
+        cpu.setA(0, 0x2000);
+        cpu.run({ 0x2010, 0x2210 });                    // MOVE.L (A0),D0; MOVE.L (A0),D1
+
+        for (int i = 0; i < 4; i++) cpu.execute();      // Handler, MOVE.L (A0),D0 (restarted)
+        CHECK(cpu.getD(0) == 0xDEADF00D);
+
+        cpu.execute();                                  // MOVE.L (A0),D1 faults again
+        CHECK(cpu.getPC() == TestCPU::handler);
+    }
+}
+
+TEST_CASE("A 68030 bus error handler can complete a faulted write")
+{
+    TestCPU cpu(CPUModel::M68030);
+    installCompletingHandler(cpu, 0);
+    cpu.poke16(0x2000, 0x5555);
+    cpu.faultAddr = 0x2000;
+    cpu.faultOnRead = false;
+    cpu.setA(0, 0x2000);
+    cpu.setD(0, 0x1234);
+    cpu.run({ 0x3080 });                                // MOVE.W D0,(A0)
+
+    for (int i = 0; i < 4; i++) cpu.execute();          // Handler, MOVE.W D0,(A0) (restarted)
+
+    CHECK(!cpu.isHalted());
+    CHECK(cpu.getPC0() == TestCPU::codeStart + 2);
+    CHECK(cpu.peek16(0x2000) == 0x5555);                // No bus cycle has been performed
+}
+
+TEST_CASE("A 68030 reruns a faulted data cycle if DF is set")
+{
+    TestCPU cpu(CPUModel::M68030);
+    cpu.poke16(TestCPU::handler, 0x4E73);               // RTE
+    cpu.poke32(0x2000, 0x11223344);
+    cpu.faultAddr = 0x2000;
+    cpu.setA(0, 0x2000);
+    cpu.run({ 0x2010 });                                // MOVE.L (A0),D0
+
+    // The handler removes the cause of the fault and returns
+    cpu.faultAddr = 0xFFFFFFFF;
+    cpu.execute();                                      // RTE
+    cpu.execute();                                      // MOVE.L (A0),D0 (restarted)
+
+    CHECK(cpu.getD(0) == 0x11223344);
+    CHECK(cpu.getPC0() == TestCPU::codeStart + 2);
+}
+
 TEST_SUITE_END();
 
 }
