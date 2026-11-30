@@ -1699,9 +1699,16 @@ TEST_CASE("Host bus errors stack the logical address (68040)")
 
         CHECK(cpu.read32(cpu.reg.sp + 0x14) == 0x2100);
     }
+}
 
-    // The 68030 frame keeps the address the host has signaled
-    SUBCASE("68030") {
+/* The 68030 stacks the logical address of the faulted bus cycle. A handler
+ * accesses "the location indicated by the data fault address in the address
+ * space defined by the SSW", and it completes the cycle by clearing DF
+ * (MC68030UM 8.2.2).
+ */
+TEST_CASE("Host bus errors stack the logical address (68030)")
+{
+    SUBCASE("Data read") {
 
         TestCPU cpu(CPUModel::M68030);
         setupShortTables(cpu);
@@ -1712,7 +1719,59 @@ TEST_CASE("Host bus errors stack the logical address (68040)")
         u32 sp = cpu.reg.sp;
         CHECK(cpu.read16(sp + 6) == (0xB000 | 2 * 4));
         CHECK(cpu.read16(sp + 0x0A) == (SSW030::DF | SSW030::RW | SSW030::SIZ_W | FC::SUPERVISOR_DATA));
-        CHECK(cpu.read32(sp + 0x10) == 0x5100);     // Fault address
+        CHECK(cpu.read32(sp + 0x10) == 0x2100);     // Fault address
+    }
+
+    SUBCASE("Data write") {
+
+        TestCPU cpu(CPUModel::M68030);
+        setupShortTables(cpu);
+        cpu.faultAddr = 0x5100;
+        cpu.reg.a[0] = 0x2100;
+        cpu.reg.d[1] = 0x1234;
+        cpu.run({ 0x3081 });                        // MOVE.W D1,(A0)
+
+        u32 sp = cpu.reg.sp;
+        CHECK(cpu.read16(sp + 6) == (0xA000 | 2 * 4));
+        CHECK(cpu.read16(sp + 0x0A) == (SSW030::DF | SSW030::SIZ_W | FC::SUPERVISOR_DATA));
+        CHECK(cpu.read32(sp + 0x10) == 0x2100);     // Fault address
+        CHECK(cpu.read32(sp + 0x18) == 0x1234);     // Data output buffer
+    }
+
+    SUBCASE("Second word of a long word") {
+
+        // Unlike the 68040, the 68030 reports the address of the failed bus cycle
+        TestCPU cpu(CPUModel::M68030);
+        setupShortTables(cpu);
+        cpu.faultAddr = 0x5104;                     // Logical 0x2104
+        cpu.reg.a[0] = 0x2102;
+        cpu.run({ 0x2010 });                        // MOVE.L (A0),D0
+
+        CHECK(cpu.read32(cpu.reg.sp + 0x10) == 0x2104);
+    }
+
+    SUBCASE("The handler completes the cycle") {
+
+        TestCPU cpu(CPUModel::M68030);
+        setupShortTables(cpu);
+
+        u32 addr = 0x1800;
+        for (u16 w : { u16(0x5287),                                 // ADDQ.L #1,D7
+                       u16(0x026F), u16(0xFEFF), u16(0x000A),       // ANDI.W #$FEFF,$A(A7)   (clear DF)
+                       u16(0x2F7C), u16(0xDEAD), u16(0xF00D), u16(0x002C), // MOVE.L #$DEADF00D,$2C(A7) (DIB)
+                       u16(0x4E73) }) {                             // RTE
+            cpu.write16(addr, w); addr += 2;
+        }
+        cpu.faultAddr = 0x5100;
+        cpu.reg.a[0] = 0x2100;
+        cpu.reg.d[7] = 0;
+        cpu.run({ 0x2010 });                        // MOVE.L (A0),D0
+
+        for (int i = 0; i < 5; i++) cpu.execute();  // Handler, MOVE.L (A0),D0 (restarted)
+
+        CHECK(cpu.reg.d[7] == 1);                   // A single bus error
+        CHECK(cpu.reg.d[0] == 0xDEADF00D);
+        CHECK(cpu.reg.pc0 == TestCPU::codeStart + 2);
     }
 }
 
