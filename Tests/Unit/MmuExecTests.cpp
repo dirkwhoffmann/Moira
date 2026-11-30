@@ -7,6 +7,7 @@
 
 #include "doctest.h"
 #include "Moira.h"
+#include <cctype>
 #include <cstdlib>
 #include <vector>
 
@@ -47,7 +48,11 @@ public:
     // Physical address that signals a bus error on any read or write
     u32 faultAddr = 0xFFFFFFFF;
 
+    // The host asserts CIIN for this 4 KB page (physical address)
+    u32 ciinPage = 0xFFFFFFFF;
+
     u8 dsack(u32 addr) const override { return portDsack; }
+    bool ciin(u32 addr) const override { return (addr & 0xFFFFF000) == ciinPage; }
     u8 read8(u32 addr) const override { if (addr == faultAddr) throw BusError(addr); if ((addr & 0xFFFFF) >= 0x20000) smallReads++; return ram[addr & 0xFFFFF]; }
     u16 read16(u32 addr) const override { return read8(addr) << 8 | read8(addr + 1); }
     u32 read32(u32 addr) const override
@@ -744,6 +749,121 @@ TEST_CASE("Models")
     CHECK(!cpu.hasMMU());
 }
 
+/* The 68EC030 has no MMU, but it does not trap the MMU instructions either.
+ * Like UAE, Moira executes them without translating any addresses.
+ */
+TEST_CASE("68EC030")
+{
+    SUBCASE("PMOVE stores and reloads the registers") {
+
+        TestCPU cpu(CPUModel::M68EC030);
+
+        // PMOVE (A0),TT0 / TT1 and back (AC0 / AC1 on the 68EC030)
+        cpu.reg.a[0] = 0x2300;
+        cpu.write32(0x2300, 0x1234ABCD);
+        cpu.run({ 0xF010, 0x0800 });
+        CHECK(cpu.mmu.mmu030.tt0 == 0x1234ABCD);
+        cpu.run({ 0xF010, 0x0C00 });
+        CHECK(cpu.mmu.mmu030.tt1 == 0x1234ABCD);
+        cpu.reg.a[0] = 0x2310;
+        cpu.run({ 0xF010, 0x0E00 });
+        CHECK(cpu.read32(0x2310) == 0x1234ABCD);
+
+        // PMOVE (A0),CRP and back
+        cpu.reg.a[0] = 0x2000;
+        cpu.write32(0x2000, 0x7FFF0002);
+        cpu.write32(0x2004, 0x00012340);
+        cpu.run({ 0xF010, 0x4C00 });
+        CHECK(cpu.mmu.mmu030.crp == 0x7FFF000200012340ULL);
+        cpu.reg.a[0] = 0x2100;
+        cpu.run({ 0xF010, 0x4E00 });
+        CHECK((cpu.read32(0x2100) == 0x7FFF0002 && cpu.read32(0x2104) == 0x00012340));
+
+        // PMOVE (A0),MMUSR and back
+        cpu.reg.a[0] = 0x2400;
+        cpu.write16(0x2400, 0xA5A5);
+        cpu.run({ 0xF010, 0x6000 });
+        cpu.reg.a[0] = 0x2410;
+        cpu.run({ 0xF010, 0x6200 });
+        CHECK(cpu.read16(0x2410) == 0xA5A5);
+    }
+
+    SUBCASE("Setting the E bit does not enable address translation") {
+
+        TestCPU cpu(CPUModel::M68EC030);
+        setupShortTables(cpu);                      // Maps 0x2000 to 0x5000 on a 68030
+        cpu.mmu.mmu030.setTC(0);
+
+        // PMOVE (A0),TC
+        int enabled = cpu.enabled;
+        cpu.reg.a[0] = 0x2800;
+        cpu.write32(0x2800, TC_E | TC_4K_2L);
+        cpu.run({ 0xF010, 0x4000 });
+        CHECK(cpu.mmu.mmu030.tc == (TC_E | TC_4K_2L));
+        CHECK(cpu.enabled == enabled);
+        CHECK(!cpu.mmu.isEnabled());
+
+        // PMOVE TC,(A0)
+        cpu.reg.a[0] = 0x2810;
+        cpu.run({ 0xF010, 0x4200 });
+        CHECK(cpu.read32(0x2810) == (TC_E | TC_4K_2L));
+
+        // Logical addresses are physical addresses
+        cpu.write32(0x2004, 0xCAFEBABE);
+        cpu.write32(0x5004, 0xDEADBEEF);
+        cpu.reg.a[0] = 0x2004;
+        cpu.run({ 0x2010 });                        // MOVE.L (A0),D0
+        CHECK(cpu.reg.d[0] == 0xCAFEBABE);
+    }
+
+    SUBCASE("PTEST clears MMUSR, PLOAD and PFLUSH have no effect") {
+
+        TestCPU cpu(CPUModel::M68EC030);
+        setupShortTables(cpu);
+        cpu.mmu.mmu030.setTC(0);
+        cpu.mmu.mmu030.tc = TC_E | TC_4K_2L;
+
+        // PTESTR #1,(A0),#7,A1
+        cpu.mmu.mmu030.mmusr = 0xFFFF;
+        cpu.reg.a[0] = 0x2000;
+        cpu.reg.a[1] = 0xDEAD0000;
+        cpu.run({ 0xF010, u16(0x8000 | 7 << 10 | 1 << 9 | 1 << 8 | 1 << 5 | 0x11) });
+        CHECK(cpu.mmu.mmu030.mmusr == 0);
+        CHECK(cpu.reg.a[1] == 0xDEAD0000);
+        CHECK(cpu.reg.pc0 == TestCPU::codeStart + 4);
+
+        // PLOADR #1,(A0)
+        cpu.run({ 0xF010, 0x2211 });
+        for (auto &e : cpu.mmu.mmu030.atc) CHECK(!e.valid);
+        CHECK(cpu.reg.pc0 == TestCPU::codeStart + 4);
+
+        // PFLUSHA
+        cpu.run({ 0xF000, 0x2400 });
+        CHECK(cpu.reg.pc0 == TestCPU::codeStart + 4);
+    }
+
+    SUBCASE("Invalid encodings raise a Line-F exception") {
+
+        TestCPU cpu(CPUModel::M68EC030);
+        cpu.write32(4 * 4, 0x1900);                 // Illegal instruction vector
+        cpu.write32(11 * 4, 0x1900);                // Line F vector
+
+        // PMOVE D0,TT0 (data register direct is not allowed)
+        cpu.run({ 0xF000, 0x0800 });
+        CHECK(cpu.reg.pc0 == 0x1900);
+    }
+
+    SUBCASE("The disassembler decodes the MMU instructions") {
+
+        TestCPU cpu(CPUModel::M68EC030);
+        cpu.write16(0x1000, 0xF010);
+        cpu.write16(0x1002, 0x0800);
+        std::string s = cpu.disassemble("%i", 0x1000);
+        for (auto &c : s) c = char(std::tolower(c));
+        CHECK(s.find("pmove") != std::string::npos);
+    }
+}
+
 constexpr u32 dataBase = 0x20000;
 
 TEST_CASE("Data Cache")
@@ -904,6 +1024,65 @@ TEST_CASE("Data Cache")
         cpu3.reg.a[0] = dataBase + 8;
         cpu3.run({ 0x2010 });
         CHECK(cpu3.smallReads == 4);
+    }
+
+    // External cache inhibit (CIIN): read misses bypass the cache
+    {
+        TestCPU cpu;
+        cpu.ciinPage = dataBase;
+        cpu.write32(dataBase, 0x11223344);
+        cpu.setCACR(CACR::ED);
+        cpu.reg.a[0] = dataBase;
+        cpu.run({ 0x2010, 0x2010 }, 2);             // MOVE.L (A0),D0 (twice)
+        CHECK(cpu.reg.d[0] == 0x11223344);
+        CHECK(cpu.smallReads == 8);                 // Not cached
+
+        // The access keeps its size (no longword fill)
+        cpu.run({ 0x1028, 0x0003 });                // MOVE.B 3(A0),D0
+        CHECK((cpu.reg.d[0] & 0xFF) == 0x44);
+        CHECK(cpu.smallReads == 9);
+
+        // Other pages are cached
+        cpu.reg.a[0] = dataBase + 0x1000;
+        cpu.run({ 0x2010, 0x2010 }, 2);
+        CHECK(cpu.smallReads == 13);
+    }
+
+    // CIIN does not affect cache hits
+    {
+        TestCPU cpu;
+        cpu.write32(dataBase, 0x11223344);
+        cpu.setCACR(CACR::ED);
+        cpu.reg.a[0] = dataBase;
+        cpu.run({ 0x2010 });                        // Fill
+        cpu.ciinPage = dataBase;
+        cpu.run({ 0x2010 });
+        CHECK(cpu.reg.d[0] == 0x11223344);
+        CHECK(cpu.smallReads == 4);                 // Hit
+    }
+
+    // Writes ignore CIIN (write allocate fills the entry)
+    {
+        TestCPU cpu;
+        cpu.ciinPage = dataBase;
+        cpu.setCACR(CACR::ED | CACR::WA);
+        cpu.reg.a[0] = dataBase;
+        cpu.reg.d[1] = 0x55667788;
+        cpu.run({ 0x2081 });                        // MOVE.L D1,(A0)
+        cpu.run({ 0x2010 });
+        CHECK(cpu.smallReads == 0);
+        CHECK(cpu.reg.d[0] == 0x55667788);
+    }
+
+    // CIIN prevents burst fills
+    {
+        TestCPU cpu;
+        cpu.portDsack = DSACK_32;
+        cpu.ciinPage = dataBase;
+        cpu.setCACR(CACR::ED | CACR::DBE);
+        cpu.reg.a[0] = dataBase + 8;
+        cpu.run({ 0x2010 });
+        CHECK(cpu.longReads.size() == 1);
     }
 
     // The 68020 has no data cache
@@ -1804,6 +1983,33 @@ TEST_CASE("Peek (68040)")
         for (auto &e : cpu.mmu.mmu040.datc) CHECK(!e.valid);
         for (auto &e : cpu.mmu.mmu040.iatc) CHECK(!e.valid);
     }
+}
+
+TEST_CASE("Instruction cache and CIIN" * doctest::skip(!MOIRA_EMULATE_ICACHE))
+{
+    // Executes four NOPs at dataBase twice and returns the longword reads of the second pass
+    auto secondPass = [](CPUModel model, bool ciin) {
+
+        TestCPU cpu(model);
+        cpu.portDsack = DSACK_32;
+        if (ciin) cpu.ciinPage = dataBase;
+        for (int i = 0; i < 8; i++) cpu.write16(dataBase + 2 * i, 0x4E71);
+        cpu.setCACR(CACR::E);
+
+        cpu.jump(dataBase);
+        for (int i = 0; i < 4; i++) cpu.execute();
+        auto reads = cpu.longReads.size();
+        cpu.jump(dataBase);
+        for (int i = 0; i < 4; i++) cpu.execute();
+        return cpu.longReads.size() - reads;
+    };
+
+    // On the 68030, CIIN keeps instructions out of the cache
+    CHECK(secondPass(CPUModel::M68030, false) == 0);
+    CHECK(secondPass(CPUModel::M68030, true) > 0);
+
+    // The 68020 has no CIIN input
+    CHECK(secondPass(CPUModel::M68020, true) == 0);
 }
 
 TEST_CASE("Instruction cache hits keep the 68020 table timing" * doctest::skip(!MOIRA_EMULATE_ICACHE))

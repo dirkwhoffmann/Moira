@@ -28,6 +28,7 @@ add_executable(unit
     IrqFcTests.cpp
     FastPathTests.cpp
     StackFrameTests.cpp
+    SerializationTests.cpp
     ../Common/Common.cpp)
     
 target_link_libraries(unit moiraMAME uaecpu)

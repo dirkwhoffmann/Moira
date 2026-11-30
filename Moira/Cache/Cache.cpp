@@ -64,13 +64,13 @@ Cache::flush()
 }
 
 void
-Cache::copyContents(const Cache &other)
+Cache::clear()
 {
     for (int i = 0; i < capacity; i++) {
 
-        data[i] = other.data[i];
-        tags[i] = other.tags[i];
-        valid[i] = other.valid[i];
+        data[i] = 0;
+        tags[i] = 0;
+        valid[i] = false;
     }
 }
 
@@ -78,6 +78,12 @@ void
 Cache::invalidate(u32 addr)
 {
     valid[slot(addr)] = false;
+}
+
+bool
+Cache::externallyInhibited(u32 physical) const
+{
+    return layout == Layout::M68030 && moira.ciin(physical);
 }
 
 void
@@ -164,7 +170,7 @@ ICache::fill(u32 base, u32 &phys)
         u32 value = moira.readLongSplit<Core::C68020>(phys);
         
         // Update the cache
-        if (active && !frozen && !ci) {
+        if (active && !frozen && !ci && !externallyInhibited(phys)) {
             
             insert(base, supervisor, value);
             
@@ -246,6 +252,10 @@ DCache::read(u32 addr, u8 fc, u32 &result)
     bool ci;
     u32 phys = moira.translate<Core::C68020, false, Long>(addr, fc, &ci) & moira.getAddrMask() & ~3;
     if (ci) return false;
+
+    // The device may inhibit caching, too (checked before the longword is read,
+    // because the caller then performs the access with its original size)
+    if (externallyInhibited(phys)) return false;
 
     // Load the entire longword, regardless of the size of the access
     result = moira.readLongSplit<Core::C68020>(phys);

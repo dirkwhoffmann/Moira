@@ -44,6 +44,7 @@ WARN_FORMAT            = "$file:$line: $text"
 INPUT                  = ../Moira/Moira.h \
                          ../Moira/MoiraTypes.h \
                          ../Moira/MoiraDebugger.h \
+                         ../Moira/MoiraSerialization.h \
                          ../Moira/FPU/FPU.h \
                          ../Moira/FPU/FpuEnv.h \
                          ../Moira/FPU/FpuFormats.h \

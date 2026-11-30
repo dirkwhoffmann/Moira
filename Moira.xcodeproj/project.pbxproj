@@ -154,6 +154,7 @@
 		50F400000000000000000118 /* FpuExecTests.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 50F400000000000000000117 /* FpuExecTests.cpp */; };
 		50F40000000000000000011A /* FpuRefTests.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 50F400000000000000000119 /* FpuRefTests.cpp */; };
 		50F40000000000000000011C /* MmuExecTests.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 50F40000000000000000011B /* MmuExecTests.cpp */; };
+		50F400000000000000000201 /* SerializationTests.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 50F400000000000000000200 /* SerializationTests.cpp */; };
 		50F4000000000000000001F2 /* BusErrorTests.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 50F4000000000000000001F1 /* BusErrorTests.cpp */; };
 		50F4000000000000000009A2 /* DebuggerTests.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 50F4000000000000000009A1 /* DebuggerTests.cpp */; };
 		50F4000000000000000009A4 /* IrqFcTests.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 50F4000000000000000009A3 /* IrqFcTests.cpp */; };
@@ -811,6 +812,7 @@
 		50F400000000000000000117 /* FpuExecTests.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = FpuExecTests.cpp; sourceTree = "<group>"; };
 		50F400000000000000000119 /* FpuRefTests.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = FpuRefTests.cpp; sourceTree = "<group>"; };
 		50F40000000000000000011B /* MmuExecTests.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = MmuExecTests.cpp; sourceTree = "<group>"; };
+		50F400000000000000000200 /* SerializationTests.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = SerializationTests.cpp; sourceTree = "<group>"; };
 		50F40000000000000000011D /* doctest.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = doctest.h; sourceTree = "<group>"; };
 		50F40000000000000000011E /* CMakeLists.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = CMakeLists.txt; sourceTree = "<group>"; };
 		50F4000000000000000001F1 /* BusErrorTests.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = BusErrorTests.cpp; sourceTree = "<group>"; };
@@ -910,6 +912,8 @@
 		55703C9956D2BECD0F343A8F /* MoiraCore68010.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = MoiraCore68010.cpp; sourceTree = "<group>"; };
 		61F3AFFB3C6CFCEC22A0FD23 /* MoiraCore68000.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = MoiraCore68000.cpp; sourceTree = "<group>"; };
 		7A1C0E5F2B3D4A6E8F901234 /* MoiraInterface.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MoiraInterface.h; sourceTree = "<group>"; };
+		7A1C0E602B3D4A6E8F901235 /* MoiraSerialization.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MoiraSerialization.h; sourceTree = "<group>"; };
+		7A1C0E612B3D4A6E8F901236 /* MoiraSerialize_cpp.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MoiraSerialize_cpp.h; sourceTree = "<group>"; };
 		C20E21D44E8A477AB1A178E8 /* Cache.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = Cache.cpp; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -1412,6 +1416,8 @@
 				1654296120AA412377E9642D /* MoiraCore68020.cpp */,
 				38037577E0C9EA87178FAF59 /* MoiraCore_cpp.h */,
 				7A1C0E5F2B3D4A6E8F901234 /* MoiraInterface.h */,
+				7A1C0E602B3D4A6E8F901235 /* MoiraSerialization.h */,
+				7A1C0E612B3D4A6E8F901236 /* MoiraSerialize_cpp.h */,
 				50032B4823BCA8D600959BEC /* MoiraInit.h */,
 				50804F4B23891893004D3EC2 /* MoiraInit_cpp.h */,
 				5065A83130AAF9CD0036A813 /* MoiraInfo_cpp.h */,
@@ -1630,6 +1636,7 @@
 				50F400000000000000000117 /* FpuExecTests.cpp */,
 				50F400000000000000000119 /* FpuRefTests.cpp */,
 				50F40000000000000000011B /* MmuExecTests.cpp */,
+				50F400000000000000000200 /* SerializationTests.cpp */,
 				50F4000000000000000001F1 /* BusErrorTests.cpp */,
 				50F4000000000000000009A1 /* DebuggerTests.cpp */,
 				50F4000000000000000009A3 /* IrqFcTests.cpp */,
@@ -2432,6 +2439,7 @@
 				50F400000000000000000118 /* FpuExecTests.cpp in Sources */,
 				50F40000000000000000011A /* FpuRefTests.cpp in Sources */,
 				50F40000000000000000011C /* MmuExecTests.cpp in Sources */,
+				50F400000000000000000201 /* SerializationTests.cpp in Sources */,
 				50F4000000000000000001F2 /* BusErrorTests.cpp in Sources */,
 				50F4000000000000000009A2 /* DebuggerTests.cpp in Sources */,
 				50F4000000000000000009A4 /* IrqFcTests.cpp in Sources */,
