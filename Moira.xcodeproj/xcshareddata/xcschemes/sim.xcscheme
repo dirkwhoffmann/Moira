@@ -55,7 +55,7 @@
       </BuildableProductRunnable>
       <CommandLineArguments>
          <CommandLineArgument
-            argument = "&quot;$(SRCROOT)/Examples/Musashi/program.bin&quot;"
+            argument = "&quot;$(SRCROOT)/Examples/MusashiSim/program.bin&quot;"
             isEnabled = "YES">
          </CommandLineArgument>
       </CommandLineArguments>

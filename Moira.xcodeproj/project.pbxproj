@@ -20,7 +20,7 @@
 		50F70000000000000000010A /* FpuFormats.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 505A81053098E38500E2E307 /* FpuFormats.cpp */; };
 		50F70000000000000000010B /* MFloat80.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 50A300000000000000000013 /* MFloat80.cpp */; };
 		50F70000000000000000010C /* FpuEnv.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 50A300000000000000000014 /* FpuEnv.cpp */; };
-		50F700000000000000000010 /* MusashiFacade.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 50F70000000000000000000B /* MusashiFacade.cpp */; };
+		50F700000000000000000010 /* MusashiAdapter.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 50F70000000000000000000B /* MusashiAdapter.cpp */; };
 		5028B10A288D9EC000047C20 /* musashi_softfloat.c in Sources */ = {isa = PBXBuildFile; fileRef = 5028B103288D9EC000047C20 /* musashi_softfloat.c */; };
 		5028B10E288D9ECD00047C20 /* m68kops.c in Sources */ = {isa = PBXBuildFile; fileRef = 5028B10D288D9ECD00047C20 /* m68kops.c */; };
 		5028B11B288D9EDC00047C20 /* m68kdasm.c in Sources */ = {isa = PBXBuildFile; fileRef = 5028B114288D9EDC00047C20 /* m68kdasm.c */; };
@@ -636,8 +636,9 @@
 /* Begin PBXFileReference section */
 		50F700000000000000000002 /* sim */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = sim; sourceTree = BUILT_PRODUCTS_DIR; };
 		50F70000000000000000000A /* m68k.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = m68k.h; sourceTree = "<group>"; };
-		50F70000000000000000000B /* MusashiFacade.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = MusashiFacade.cpp; sourceTree = "<group>"; };
+		50F70000000000000000000B /* MusashiAdapter.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = MusashiAdapter.cpp; sourceTree = "<group>"; };
 		50F70000000000000000000C /* CMakeLists.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = CMakeLists.txt; sourceTree = "<group>"; };
+		50F70000000000000000000D /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		08C7A9B2140D45BEA6DAD5A7 /* Cache.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Cache.h; sourceTree = "<group>"; };
 		1654296120AA412377E9642D /* MoiraCore68020.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = MoiraCore68020.cpp; sourceTree = "<group>"; };
 		38037577E0C9EA87178FAF59 /* MoiraCore_cpp.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MoiraCore_cpp.h; sourceTree = "<group>"; };
@@ -1166,14 +1167,16 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		50F700000000000000000009 /* Musashi */ = {
+		50F700000000000000000009 /* Musashi Adapter */ = {
 			isa = PBXGroup;
 			children = (
 				50F70000000000000000000C /* CMakeLists.txt */,
 				50F70000000000000000000A /* m68k.h */,
-				50F70000000000000000000B /* MusashiFacade.cpp */,
+				50F70000000000000000000B /* MusashiAdapter.cpp */,
+				50F70000000000000000000D /* README.md */,
 			);
-			path = Musashi;
+			name = "Musashi Adapter";
+			path = Adapters/Musashi;
 			sourceTree = "<group>";
 		};
 		5028B100288D9EA600047C20 /* Musashi */ = {
@@ -1411,7 +1414,7 @@
 				50F57DF430A3C59300EDBDBA /* README.md */,
 				50F57DF530A3C59C00EDBDBA /* LICENSE */,
 				50804E082386A4CE004D3EC2 /* Moira */,
-				50F700000000000000000009 /* Musashi */,
+				50F700000000000000000009 /* Musashi Adapter */,
 				50F300000000000000000002 /* Examples */,
 				5054686328A6642900028727 /* Tests */,
 				50804E072386A4CE004D3EC2 /* Products */,
@@ -1533,7 +1536,7 @@
 			path = MusashiGlue;
 			sourceTree = "<group>";
 		};
-		50B23CEF30BD77DA0044C18B /* Musashi */ = {
+		50B23CEF30BD77DA0044C18B /* MusashiSim */ = {
 			isa = PBXGroup;
 			children = (
 				50B23CE630BD77DA0044C18B /* CMakeLists.txt */,
@@ -1546,7 +1549,7 @@
 				50B23CED30BD77DA0044C18B /* sim.h */,
 				50B23CEE30BD77DA0044C18B /* sim.c */,
 			);
-			path = Musashi;
+			path = MusashiSim;
 			sourceTree = "<group>";
 		};
 		50C0123D28BBADCF001EFB37 /* Binutils */ = {
@@ -1680,7 +1683,7 @@
 			children = (
 				50F57DF630A42DB700EDBDBA /* CMakeLists.txt */,
 				50F20000000000000000000A /* Fibonacci */,
-				50B23CEF30BD77DA0044C18B /* Musashi */,
+				50B23CEF30BD77DA0044C18B /* MusashiSim */,
 				50F2E0000000000000000009 /* Easy68k */,
 			);
 			path = Examples;
@@ -2306,7 +2309,7 @@
 				50F70000000000000000010A /* FpuFormats.cpp in Sources */,
 				50F70000000000000000010B /* MFloat80.cpp in Sources */,
 				50F70000000000000000010C /* FpuEnv.cpp in Sources */,
-				50F700000000000000000010 /* MusashiFacade.cpp in Sources */,
+				50F700000000000000000010 /* MusashiAdapter.cpp in Sources */,
 				50B23CF130BD77DA0044C18B /* osd_linux.c in Sources */,
 				50B23CF230BD77DA0044C18B /* sim.c in Sources */,
 			);
@@ -2993,8 +2996,8 @@
 					"$(inherited)",
 				);
 				HEADER_SEARCH_PATHS = (
-					"$(SRCROOT)/Examples/Musashi",
-					"$(SRCROOT)/Musashi",
+					"$(SRCROOT)/Examples/MusashiSim",
+					"$(SRCROOT)/Adapters/Musashi",
 					"$(SRCROOT)/Moira/**",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.6;
@@ -3020,8 +3023,8 @@
 					"$(inherited)",
 				);
 				HEADER_SEARCH_PATHS = (
-					"$(SRCROOT)/Examples/Musashi",
-					"$(SRCROOT)/Musashi",
+					"$(SRCROOT)/Examples/MusashiSim",
+					"$(SRCROOT)/Adapters/Musashi",
 					"$(SRCROOT)/Moira/**",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.6;
@@ -3048,8 +3051,8 @@
 					"$(inherited)",
 				);
 				HEADER_SEARCH_PATHS = (
-					"$(SRCROOT)/Examples/Musashi",
-					"$(SRCROOT)/Musashi",
+					"$(SRCROOT)/Examples/MusashiSim",
+					"$(SRCROOT)/Adapters/Musashi",
 					"$(SRCROOT)/Moira/**",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.6;

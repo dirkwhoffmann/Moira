@@ -24,8 +24,9 @@ cmake_minimum_required(VERSION 3.16 FATAL_ERROR)
 #               randomuae                   Randomized tests Moira vs. UAE
 #               dasmmot                     Disassembler test in Motorola format
 #               dasmmit                     Disassembler test in MIT format
-#   Facade/     callbacksmusashi            Callback test running on Musashi
-#               callbacksmoira              Callback test running on the Musashi facade
+#   Adapters/Musashi/
+#               callbacksmusashi            Callback test running on Musashi
+#               callbacksmoira              Callback test running on the Musashi adapter
 
 # Differently configured copies of Moira (one per compatibility mode)
 
@@ -119,4 +120,4 @@ add_subdirectory(Smoke)
 add_subdirectory(Sequence)
 add_subdirectory(SST)
 add_subdirectory(Random)
-add_subdirectory(Facade)
+add_subdirectory(Adapters/Musashi)

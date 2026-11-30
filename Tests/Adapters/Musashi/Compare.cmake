@@ -5,14 +5,14 @@
 # Published under the terms of the MIT License
 # -----------------------------------------------------------------------------
 
-# Runs the callback test with Musashi (REF) and the facade (DUT) and compares
+# Runs the callback test with Musashi (REF) and the adapter (DUT) and compares
 # the logs. Usage: cmake -DREF=<executable> -DDUT=<executable> -P Compare.cmake
 
 execute_process(COMMAND ${REF} OUTPUT_VARIABLE refLog RESULT_VARIABLE refResult)
 execute_process(COMMAND ${DUT} OUTPUT_VARIABLE dutLog RESULT_VARIABLE dutResult)
 
 if(NOT refResult EQUAL 0 OR NOT dutResult EQUAL 0)
-    message(FATAL_ERROR "The test program failed (Musashi: ${refResult}, facade: ${dutResult})")
+    message(FATAL_ERROR "The test program failed (Musashi: ${refResult}, adapter: ${dutResult})")
 endif()
 
 if(NOT refLog STREQUAL dutLog)
@@ -35,9 +35,9 @@ if(NOT refLog STREQUAL dutLog)
 
     math(EXPR lineNr "${line} + 1")
     if(line EQUAL refCount OR line EQUAL dutCount)
-        message(FATAL_ERROR "The logs differ in length (Musashi: ${refCount} lines, facade: ${dutCount} lines)")
+        message(FATAL_ERROR "The logs differ in length (Musashi: ${refCount} lines, adapter: ${dutCount} lines)")
     endif()
-    message(FATAL_ERROR "The logs differ in line ${lineNr}\n  Musashi: ${refLine}\n   Facade: ${dutLine}")
+    message(FATAL_ERROR "The logs differ in line ${lineNr}\n  Musashi: ${refLine}\n   Adapter: ${dutLine}")
 endif()
 
 message(STATUS "The logs are identical")

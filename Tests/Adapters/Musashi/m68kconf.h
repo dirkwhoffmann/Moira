@@ -7,7 +7,7 @@
 
 /* Musashi configuration of the callback test
  *
- * Musashi and the facade are compiled with this file (via MUSASHI_CNF). All
+ * Musashi and the adapter are compiled with this file (via MUSASHI_CNF). All
  * callbacks are enabled and registered at runtime. The file defines the
  * option values with both names: OPT_... (used by the Musashi copy in
  * ThirdParty) and M68K_OPT_... (used by the current Musashi API).

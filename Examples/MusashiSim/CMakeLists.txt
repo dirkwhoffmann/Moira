@@ -8,7 +8,7 @@
 cmake_minimum_required(VERSION 3.16 FATAL_ERROR)
 
 # The example program of the Musashi emulator, running on Moira's Musashi
-# facade. Apart from this file, all files are taken unchanged from Musashi
+# adapter. Apart from this file, all files are taken unchanged from Musashi
 # (https://github.com/kstenerud/Musashi/tree/master/example).
 
 if(WIN32)

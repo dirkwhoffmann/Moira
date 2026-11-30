@@ -51,13 +51,13 @@ The option `--trace` prints every executed instruction, and `--model` selects th
 
 ## Musashi
 
-The third example is the example program of [Musashi](https://github.com/kstenerud/Musashi), taken unchanged and running on Moira's Musashi facade. It emulates a small computer with an input and an output device:
+The third example is the example program of [Musashi](https://github.com/kstenerud/Musashi), taken unchanged and running on Moira's Musashi adapter. It emulates a small computer with an input and an output device:
 
 ```bash
-./build/Examples/Musashi/sim Examples/Musashi/program.bin
+./build/Examples/MusashiSim/sim Examples/MusashiSim/program.bin
 ```
 
-The program echoes the keys you type, one per second. The `~` key triggers a non-maskable interrupt, which makes the program reset itself, and `ESC` quits. [Replacing Musashi](/guides/howto/HowToReplaceMusashi) explains how the facade works.
+The program echoes the keys you type, one per second. The `~` key triggers a non-maskable interrupt, which makes the program reset itself, and `ESC` quits. [Replacing Musashi](/guides/howto/HowToReplaceMusashi) explains how the adapter works.
 
 ## Next Steps
 

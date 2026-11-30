@@ -5,7 +5,7 @@
 // Published under the terms of the MIT License
 // -----------------------------------------------------------------------------
 
-/* Musashi facade
+/* Musashi adapter
  *
  * This file implements the C API of the Musashi emulator (m68k.h) on top of
  * Moira. Applications written for Musashi replace m68kcpu.c, m68kops.c,
@@ -27,8 +27,8 @@
 
 using namespace MOIRA_NAMESPACE;
 
-static_assert(!MOIRA_VIRTUAL_API, "The facade defines the interface functions directly");
-static_assert(MOIRA_NOTIFY_PC, "The facade needs didChangePC() for the PC changed callback");
+static_assert(!MOIRA_VIRTUAL_API, "The adapter defines the interface functions directly");
+static_assert(MOIRA_NOTIFY_PC, "The adapter needs didChangePC() for the PC changed callback");
 
 
 //
@@ -72,7 +72,7 @@ constexpr Callbacks defaultCallbacks = {
     defaultPcChanged, defaultSetFc, defaultInstrHook
 };
 
-// The state of the facade that belongs to the CPU context
+// The state of the adapter that belongs to the CPU context
 struct State {
 
     unsigned int cpuType = M68K_CPU_TYPE_68000;
@@ -374,7 +374,7 @@ unsigned int readRegister(m68k_register_t reg)
 // The CPU context (see m68k_get_context())
 struct Context {
 
-    // Facade state
+    // Adapter state
     State state;
 
     // Register values for m68k_get_reg()

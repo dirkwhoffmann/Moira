@@ -5,10 +5,10 @@
 // Published under the terms of the MIT License
 // -----------------------------------------------------------------------------
 
-/* Callback test for the Musashi facade
+/* Callback test for the Musashi adapter
  *
  * This program is linked twice: Against Musashi and against Moira's Musashi
- * facade. It runs a couple of small 68k programs and prints every callback
+ * adapter. It runs a couple of small 68k programs and prints every callback
  * the CPU makes, together with the CPU state at the end of each program. The
  * test passes if both executables print the same log.
  *
