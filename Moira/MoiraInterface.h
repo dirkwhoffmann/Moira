@@ -159,6 +159,22 @@ MOIRA_DEFAULT(u8 dsack(u32 addr) const, return DSACK_16;)
  */
 MOIRA_DEFAULT(bool ciin(u32 addr) const, return false;)
 
+/** @brief Indicates whether the addressed device accepts the write cycle of TAS
+ *
+ * TAS reads a byte, sets bit 7 and writes the byte back in an indivisible
+ * read-modify-write cycle. Some systems don't support such cycles and let the
+ * write cycle go nowhere. The Sega Mega Drive is the best-known example, and
+ * some of its games rely on it.
+ *
+ * The CPU calls this function before it writes the TAS result to memory. If it
+ * returns false, the write is skipped and memory keeps its old value. The
+ * instruction takes the same time, and TAS sets the condition codes from the
+ * read value either way. The default implementation accepts all writes.
+ *
+ * @param addr  The effective address of the operand
+ */
+MOIRA_DEFAULT(bool acceptsTasWrite(u32 addr) const, return true;)
+
 /** @brief Answers an interrupt acknowledge cycle
  *
  * The CPU calls this function when it processes an interrupt, after it has

@@ -5451,7 +5451,9 @@ Moira::execTasEa(u16 opcode)
         data |= 0x80;
 
         if (!isRegMode(M)) SYNC(2);
-        writeOp<C, M, S, tas>(dst, ea, data);
+
+        // The host may reject the write cycle (the bus cycle still takes place)
+        if (acceptsTasWrite(ea)) writeOp<C, M, S, tas>(dst, ea, data); else SYNC(4);
         prefetch<C, POLL>();
 
     } else {
@@ -5464,7 +5466,8 @@ Moira::execTasEa(u16 opcode)
         setMoveFlags<Byte>(data);
         data |= 0x80;
 
-        writeOp<C, M, S>(dst, ea, data);
+        // The host may reject the write cycle (the bus cycle still takes place)
+        if (acceptsTasWrite(ea)) writeOp<C, M, S>(dst, ea, data); else SYNC(4);
         prefetch<C, POLL>();
         SYNC(2);
     }

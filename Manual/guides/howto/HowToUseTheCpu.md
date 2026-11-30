@@ -218,7 +218,7 @@ To continue execution at a different address, use `jump()`, which also refills t
 
 ## Special Memory Accesses
 
-Two optional functions let your application handle memory accesses that need special care:
+Three optional functions let your application handle memory accesses that need special care:
 
 - `u16 read16OnReset(u32 addr)`
 
@@ -227,6 +227,10 @@ Two optional functions let your application handle memory accesses that need spe
 - `u16 read16Dasm(u32 addr)`
 
   The disassembler and the debugger fetch instruction words with this function. Reading memory-mapped I/O registers can have side effects, which must not happen when an instruction is merely disassembled. If your memory has such registers, override this function to return the same values as `read16()` without triggering the side effects. The default implementation calls `read16()`.
+
+- `bool acceptsTasWrite(u32 addr)`
+
+  `TAS` reads a byte and writes it back with bit 7 set in an indivisible read-modify-write cycle. Some systems don't support such cycles, and the write cycle doesn't reach memory. The Sega Mega Drive is the best-known example, and some of its games rely on it. If this function returns `false`, the CPU skips the write, so memory keeps its old value. The timing and the condition codes don't change. The default implementation returns `true`.
 
 ## Avoiding Virtual Function Calls
 

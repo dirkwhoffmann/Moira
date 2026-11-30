@@ -29,6 +29,7 @@ add_executable(unit
     FastPathTests.cpp
     StackFrameTests.cpp
     SerializationTests.cpp
+    HookTests.cpp
     ../Common/Common.cpp)
     
 target_link_libraries(unit moiraMAME uaecpu)
