@@ -231,7 +231,7 @@ Moira::writeStackFrame1001(u16 sr, u32 pc, u32 ia, u16 nr)
 }
 
 template <Core C> void
-Moira::writeStackFrame1010(u16 sr, u32 pc, u16 nr, u16 ssw, u32 addr, u32 dataOut, u16 stageC, u16 stageB)
+Moira::writeStackFrame1010(u16 sr, u32 pc, u16 nr, u16 ssw, u32 addr, u32 dataOut, u16 stageC, u16 stageB, u32 internal)
 {
     // Internal registers
     push<C, Word>(0);
@@ -240,9 +240,9 @@ Moira::writeStackFrame1010(u16 sr, u32 pc, u16 nr, u16 ssw, u32 addr, u32 dataOu
     // Data output buffer
     push<C, Long>(dataOut);
 
-    // Internal registers
-    push<C, Word>(0);
-    push<C, Word>(0);
+    // Internal registers (see DataCycle)
+    push<C, Word>(u16(internal));
+    push<C, Word>(u16(internal >> 16));
 
     // Data cycle fault address
     push<C, Long>(addr);
@@ -270,7 +270,7 @@ Moira::writeStackFrame1010(u16 sr, u32 pc, u16 nr, u16 ssw, u32 addr, u32 dataOu
 }
 
 template <Core C> void
-Moira::writeStackFrame1011(u16 sr, u32 pc, u32 ia, u16 nr, u16 ssw, u32 addr, u32 dataOut, u16 stageC, u16 stageB)
+Moira::writeStackFrame1011(u16 sr, u32 pc, u32 ia, u16 nr, u16 ssw, u32 addr, u32 dataOut, u16 stageC, u16 stageB, u32 internal)
 {
     // Internal registers
     push<C, Long>(0);
@@ -306,9 +306,9 @@ Moira::writeStackFrame1011(u16 sr, u32 pc, u32 ia, u16 nr, u16 ssw, u32 addr, u3
     // Data output buffer
     push<C, Long>(dataOut);
 
-    // Internal registers
-    push<C, Word>(0);
-    push<C, Word>(0);
+    // Internal registers (see DataCycle)
+    push<C, Word>(u16(internal));
+    push<C, Word>(u16(internal >> 16));
 
     // Data cycle fault address
     push<C, Long>(addr);
@@ -508,18 +508,18 @@ Moira::execBusError(StackFrame frame, int delay, const Registers *saved)
         bool write = !(frame.ssw & SSW030::RW) && (frame.ssw & SSW030::DF);
         u32 dataOut = write ? frame.data : 0;
 
+        // A read-modify-write instruction is skipped by RTE if the handler has
+        // emulated it. The address behind the instruction is kept in the frame.
+        u32 next = (frame.ssw & SSW030::RM) ? frame.pc : 0;
+
         if (write) {
-            writeStackFrame1010<C>(status, reg.pc0, 2, frame.ssw, frame.addr, dataOut, stageC, stageB);
+            writeStackFrame1010<C>(status, reg.pc0, 2, frame.ssw, frame.addr, dataOut, stageC, stageB, next);
         } else {
-            writeStackFrame1011<C>(status, frame.pc, reg.pc0, 2, frame.ssw, frame.addr, dataOut, stageC, stageB);
+            writeStackFrame1011<C>(status, frame.pc, reg.pc0, 2, frame.ssw, frame.addr, dataOut, stageC, stageB, next);
         }
 
-        // Remember a faulted data cycle. The handler may complete it (see DataCycle).
-        dataCycle.stacked = frame.ssw & SSW030::DF;
+        // A pending completion belongs to the instruction that has just faulted
         dataCycle.completed = false;
-        dataCycle.frameSp = reg.sp;
-        dataCycle.addr = frame.addr;
-        dataCycle.ssw = frame.ssw;
 
     } else {
 

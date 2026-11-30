@@ -666,6 +666,219 @@ TEST_CASE("A 68030 reruns a faulted data cycle if DF is set")
     CHECK(cpu.getPC0() == TestCPU::codeStart + 2);
 }
 
+/* Faults may nest. Below, the handler of the outer fault probes the faulting
+ * address itself. Each handler clears DF or leaves it set, returns with RTE,
+ * and counts its invocations.
+ */
+static void poke(TestCPU &cpu, u32 addr, std::initializer_list<u16> words)
+{
+    for (u16 w : words) { cpu.poke16(addr, w); addr += 2; }
+}
+
+static constexpr u32 innerHandler = 0x4400;
+
+static void installNestedHandlers(TestCPU &cpu, bool outerClearsDF, bool innerClearsDF)
+{
+    poke(cpu, TestCPU::handler, {
+        0x5278, 0x3000,                                 // ADDQ.W #1,$3000
+        0x21FC, 0x0000, u16(innerHandler), 0x0008,      // MOVE.L #innerHandler,$8
+        0x4A90,                                         // TST.L (A0) (inner fault)
+        0x21FC, 0x0000, u16(TestCPU::handler), 0x0008,  // MOVE.L #handler,$8
+        0x026F, u16(outerClearsDF ? 0xFEFF : 0xFFFF), 0x000A,   // ANDI.W #$FEFF,$A(A7) (clear DF)
+        0x2F7C, 0xDEAD, 0xF00D, 0x002C,                 // MOVE.L #$DEADF00D,$2C(A7) (DIB)
+        0x4E73 });                                      // RTE
+    poke(cpu, innerHandler, {
+        0x5278, 0x3002,                                 // ADDQ.W #1,$3002
+        0x026F, u16(innerClearsDF ? 0xFEFF : 0xFFFF), 0x000A,   // ANDI.W #$FEFF,$A(A7) (clear DF)
+        0x2F7C, 0x1234, 0x5678, 0x002C,                 // MOVE.L #$12345678,$2C(A7) (DIB)
+        0x4E73 });                                      // RTE
+}
+
+static void runUntil(TestCPU &cpu, u32 pc0, int limit = 200)
+{
+    for (int i = 0; i < limit && cpu.getPC0() != pc0; i++) cpu.execute();
+}
+
+TEST_CASE("A 68030 bus error handler can complete a faulted cycle while handling another one")
+{
+    TestCPU cpu(CPUModel::M68030);
+    installNestedHandlers(cpu, true, true);
+    cpu.faultAddr = 0x2000;
+    cpu.setA(0, 0x2000);
+    cpu.run({ 0x2010 });                                // MOVE.L (A0),D0
+
+    runUntil(cpu, TestCPU::codeStart + 2);
+
+    CHECK(!cpu.isHalted());
+    CHECK(cpu.getPC0() == TestCPU::codeStart + 2);
+    CHECK(cpu.getD(0) == 0xDEADF00D);
+    CHECK(cpu.peek16(0x3000) == 1);                     // One outer fault
+    CHECK(cpu.peek16(0x3002) == 1);                     // One inner fault
+}
+
+TEST_CASE("A nested fault that is rerun does not affect the completion of the outer fault")
+{
+    TestCPU cpu(CPUModel::M68030);
+    installNestedHandlers(cpu, true, false);
+    cpu.faultAddr = 0x2000;
+    cpu.setA(0, 0x2000);
+    cpu.run({ 0x2010 });                                // MOVE.L (A0),D0
+
+    // The inner handler removes the cause of the fault and leaves DF set
+    runUntil(cpu, innerHandler);
+    cpu.faultAddr = 0xFFFFFFFF;
+    runUntil(cpu, TestCPU::codeStart + 2);
+
+    CHECK(cpu.getPC0() == TestCPU::codeStart + 2);
+    CHECK(cpu.getD(0) == 0xDEADF00D);
+    CHECK(cpu.peek16(0x3000) == 1);
+    CHECK(cpu.peek16(0x3002) == 1);
+}
+
+TEST_CASE("A nested fault does not prevent the rerun of the outer fault")
+{
+    TestCPU cpu(CPUModel::M68030);
+    installNestedHandlers(cpu, false, true);
+    cpu.poke32(0x2000, 0x11223344);
+    cpu.faultAddr = 0x2000;
+    cpu.setA(0, 0x2000);
+    cpu.run({ 0x2010 });                                // MOVE.L (A0),D0
+
+    // The outer handler removes the cause of the fault after its own probe
+    runUntil(cpu, TestCPU::handler + 14);               // Behind TST.L (A0)
+    cpu.faultAddr = 0xFFFFFFFF;
+    runUntil(cpu, TestCPU::codeStart + 2);
+
+    CHECK(cpu.getPC0() == TestCPU::codeStart + 2);
+    CHECK(cpu.getD(0) == 0x11223344);
+    CHECK(cpu.peek16(0x3000) == 1);
+    CHECK(cpu.peek16(0x3002) == 1);
+}
+
+TEST_CASE("A 68030 bus error handler can complete a faulted cycle from a copied frame")
+{
+    TestCPU cpu(CPUModel::M68030);
+    poke(cpu, TestCPU::handler, {
+        0x5278, 0x3000,                                 // ADDQ.W #1,$3000
+        0x224F,                                         // MOVEA.L A7,A1
+        0x347C, 0x1C00,                                 // MOVEA.W #$1C00,A2
+        0x7E16,                                         // MOVEQ #22,D7 (92 bytes)
+        0x24D9,                                         // MOVE.L (A1)+,(A2)+
+        0x51CF, 0xFFFC,                                 // DBRA D7,*-2
+        0x3E7C, 0x1C00,                                 // MOVEA.W #$1C00,A7
+        0x026F, 0xFEFF, 0x000A,                         // ANDI.W #$FEFF,$A(A7)
+        0x2F7C, 0xDEAD, 0xF00D, 0x002C,                 // MOVE.L #$DEADF00D,$2C(A7)
+        0x4E73 });                                      // RTE
+    cpu.faultAddr = 0x2000;
+    cpu.setA(0, 0x2000);
+    cpu.run({ 0x2010 });                                // MOVE.L (A0),D0
+
+    runUntil(cpu, TestCPU::codeStart + 2);
+
+    CHECK(cpu.getPC0() == TestCPU::codeStart + 2);
+    CHECK(cpu.getD(0) == 0xDEADF00D);
+    CHECK(cpu.peek16(0x3000) == 1);
+}
+
+TEST_CASE("A frame abandoned by the handler leaves no completion behind")
+{
+    TestCPU cpu(CPUModel::M68030);
+    poke(cpu, TestCPU::handler, {
+        0x5278, 0x3000,                                 // ADDQ.W #1,$3000
+        0x3E7C, 0x1F00,                                 // MOVEA.W #$1F00,A7
+        0x4EF8, 0x1002 });                              // JMP $1002
+    cpu.faultAddr = 0x2000;
+    cpu.setA(0, 0x2000);
+    cpu.run({ 0x2010, 0x2210 });                        // MOVE.L (A0),D0; MOVE.L (A0),D1
+
+    runUntil(cpu, TestCPU::codeStart + 2);
+    cpu.execute();                                      // MOVE.L (A0),D1 faults again
+
+    CHECK(cpu.getPC() == TestCPU::handler);
+    cpu.execute();                                      // ADDQ.W #1,$3000
+    CHECK(cpu.peek16(0x3000) == 2);
+}
+
+static void installCountingHandler(TestCPU &cpu, u32 value)
+{
+    poke(cpu, TestCPU::handler, {
+        0x5278, 0x3000,                                 // ADDQ.W #1,$3000
+        0x026F, 0xFEFF, 0x000A,                         // ANDI.W #$FEFF,$A(A7) (clear DF)
+        0x2F7C, u16(value >> 16), u16(value & 0xFFFF), 0x002C,  // MOVE.L #value,$2C(A7) (DIB)
+        0x4E73 });                                      // RTE
+}
+
+/* If the faulted cycle belongs to a read-modify-write instruction, the RM bit
+ * is set in the special status word. If the handler clears DF, RTE regards the
+ * entire instruction as done (MC68030UM 8.2.2).
+ */
+TEST_CASE("A 68030 bus error handler can complete a read-modify-write instruction")
+{
+    SUBCASE("TAS") {
+
+        TestCPU cpu(CPUModel::M68030);
+        installCountingHandler(cpu, 0);
+        cpu.faultAddr = 0x2000;
+        cpu.setA(0, 0x2000);
+        cpu.run({ 0x4AD0 });                            // TAS (A0)
+        CHECK((cpu.peek16(cpu.getSP() + 0x0A) & 0x0080) != 0);     // RM
+
+        runUntil(cpu, TestCPU::codeStart + 2);
+
+        CHECK(cpu.getPC0() == TestCPU::codeStart + 2);
+        CHECK(cpu.peek16(0x3000) == 1);                 // No write cycle, no second fault
+    }
+
+    SUBCASE("TAS (faulted write)") {
+
+        TestCPU cpu(CPUModel::M68030);
+        installCountingHandler(cpu, 0);
+        cpu.faultAddr = 0x2000;
+        cpu.faultOnRead = false;
+        cpu.setA(0, 0x2000);
+        cpu.run({ 0x4AD0 });                            // TAS (A0)
+        CHECK((cpu.peek16(cpu.getSP() + 6) >> 12) == 0xA);         // Short format
+        CHECK((cpu.peek16(cpu.getSP() + 0x0A) & 0x0080) != 0);     // RM
+
+        runUntil(cpu, TestCPU::codeStart + 2);
+
+        CHECK(cpu.getPC0() == TestCPU::codeStart + 2);
+        CHECK(cpu.peek16(0x3000) == 1);                 // No second fault
+    }
+
+    SUBCASE("CAS") {
+
+        TestCPU cpu(CPUModel::M68030);
+        installCountingHandler(cpu, 0xDEADF00D);
+        cpu.faultAddr = 0x2000;
+        cpu.setA(0, 0x2000);
+        cpu.setD(1, 0xDEADF00D);                        // Compare operand (equal to the DIB)
+        cpu.setD(2, 0x55555555);                        // Update operand
+        cpu.run({ 0x0ED0, 0x0081 });                    // CAS.L D1,D2,(A0)
+
+        runUntil(cpu, TestCPU::codeStart + 4);
+
+        CHECK(cpu.getPC0() == TestCPU::codeStart + 4);
+        CHECK(cpu.peek16(0x3000) == 1);                 // No write cycle, no second fault
+    }
+
+    SUBCASE("CAS2") {
+
+        TestCPU cpu(CPUModel::M68030);
+        installCountingHandler(cpu, 0);
+        cpu.faultAddr = 0x2000;
+        cpu.setA(0, 0x2000);
+        cpu.setA(1, 0x2800);
+        cpu.run({ 0x0EFC, 0x80C1, 0x9102 });            // CAS2.L D1:D2,D3:D4,(A0):(A1)
+        CHECK((cpu.peek16(cpu.getSP() + 0x0A) & 0x0080) != 0);     // RM
+
+        runUntil(cpu, TestCPU::codeStart + 6);
+
+        CHECK(cpu.getPC0() == TestCPU::codeStart + 6);
+        CHECK(cpu.peek16(0x3000) == 1);
+    }
+}
+
 TEST_SUITE_END();
 
 }
