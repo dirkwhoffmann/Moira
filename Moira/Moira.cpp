@@ -133,7 +133,7 @@ Moira::setCPModel(CPModel model)
     configureUnits();
 
     // The FPU handlers and the disassembler entries depend on the coprocessor
-    if (moira::hasCPI(cpuModel) || moira::hasCPI(dasmModel)) createJumpTable(cpuModel, dasmModel);
+    if (MOIRA_NAMESPACE::hasCPI(cpuModel) || MOIRA_NAMESPACE::hasCPI(dasmModel)) createJumpTable(cpuModel, dasmModel);
 }
 
 void

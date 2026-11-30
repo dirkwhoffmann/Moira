@@ -35,6 +35,8 @@ endif()
 # The CPU core
 add_subdirectory(Moira)
 
+add_subdirectory(Musashi)
+
 # Example programs
 add_subdirectory(Examples)
 
