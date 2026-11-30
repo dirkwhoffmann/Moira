@@ -173,7 +173,8 @@ template <Flags F = 0> StackFrame makeFrame(u32 addr, u32 pc);
 template <Flags F = 0> StackFrame makeFrame(u32 addr);
 
 // Adds the special status word to a bus error signaled by the host (68020 and later).
-// addr is the logical address of the access, the fault address of a 68040.
+// addr is the logical address of the access. The fault address of a 68030
+// and a 68040 is derived from it.
 template <Size S, bool W> void completeBusError(BusError &e, u32 addr, bool instructionFetch = false);
 
 // Checks whether an access completes a faulted data cycle (68030). If so, a

@@ -1205,9 +1205,8 @@ Moira::completeBusError(BusError &e, u32 addr, bool instructionFetch)
     /* A host that throws BusError(addr) only provides the address of the failed
      * bus cycle. The 68020 and later processors report the cause of the fault in
      * the special status word, which is built here like for a fault detected by
-     * the MMU. The 68040 stacks the logical address of the access as the fault
-     * address. Faults detected by the MMU and frames supplied by the host are
-     * left untouched.
+     * the MMU. The 68030 and the 68040 stack a logical fault address. Faults
+     * detected by the MMU and frames supplied by the host are left untouched.
      */
     if (e.complete || cpuModel < CPUModel::M68EC020) return;
 
@@ -1235,6 +1234,15 @@ Moira::completeBusError(BusError &e, u32 addr, bool instructionFetch)
 
         e.stackFrame.ssw = (prog ? SSW030::FB | SSW030::RB : SSW030::DF) | size | (fc & 7);
         if (!W) e.stackFrame.ssw |= SSW030::RW;
+
+        // The 68030 stacks the logical address of the faulted data cycle. A
+        // handler accesses "the location indicated by the data fault address in
+        // the address space defined by the SSW" (MC68030UM 8.2.2). The host has
+        // signaled the physical address of the failed bus cycle, which shares
+        // the offset inside the page with the logical address.
+        if (!prog && cpuModel >= CPUModel::M68EC030) {
+            e.stackFrame.addr = addr + u32(i32(i8(u8(e.stackFrame.addr - addr))));
+        }
     }
 
     e.stackFrame.fc = fc;
