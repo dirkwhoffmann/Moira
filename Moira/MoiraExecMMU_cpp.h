@@ -166,7 +166,7 @@ Moira::translate(u32 addr, u8 fc, bool *ci)
         // Only proceed if the MMU is present and enabled
         if (!mmu.isEnabled()) return addr;
 
-        std::optional<u32> physical = mmu.translate(addr, fc, write, ci);
+        std::optional<u32> physical = mmu.translate(addr, fc, write, ci, rmwCycle);
     
         if (!physical) {
 
