@@ -79,6 +79,14 @@ Moira::execIllegal(u16 opcode)
 {
     AVAILABILITY(Core::C68000)
 
+    // Let the host handle the instruction
+    if (u32 pc = reg.pc; handleIllegal(opcode, pc)) {
+
+        if (pc == reg.pc) prefetch<C, POLL>(); else fullPrefetchAt<C, POLL>(pc & ~1);
+        FINALIZE
+        return;
+    }
+
     execException<C>(M68kException::ILLEGAL);
 
     CYCLES_68000(34)
@@ -5491,6 +5499,14 @@ Moira::execTrap(u16 opcode)
     AVAILABILITY(Core::C68000)
 
     int nr = ____________xxxx(opcode);
+
+    // Let the host handle the instruction
+    if (u32 pc = reg.pc; handleTrap(u8(nr), pc)) {
+
+        if (pc == reg.pc) prefetch<C, POLL>(); else fullPrefetchAt<C, POLL>(pc & ~1);
+        FINALIZE
+        return;
+    }
 
     SYNC(4);
     execException<C>(M68kException::TRAP, nr);

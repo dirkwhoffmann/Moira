@@ -63,6 +63,31 @@ These functions are called when the CPU processes an exception:
 
 `exc` tells which kind of exception occurs, e.g. `M68kException::BUS_ERROR`, `TRAP` or `FPU_ARITHMETIC`. `vector` is the vector number, which also distinguishes, for example, the 16 trap instructions.
 
+Two functions let your application take over an exception before it is raised. Some systems use illegal opcodes or `TRAP` instructions to call host functions:
+
+- `bool handleIllegal(u16 opcode, u32 &pc)`
+
+    Called before an illegal instruction exception is raised, for all opcodes that the selected CPU model doesn't implement (including `ILLEGAL`). Line A and line F opcodes raise their own exceptions and are not passed.
+
+- `bool handleTrap(u8 nr, u32 &pc)`
+
+    Called before the exception of a `TRAP #nr` instruction is raised.
+
+If the function returns `true`, the exception is skipped and the CPU continues at the address in `pc`. On entry, `pc` points behind the instruction. Your application may change it, as well as the CPU registers, to redirect the program:
+
+```c++
+bool CPU::handleTrap(u8 nr, u32 &pc)
+{
+    if (nr != 15) return false;
+
+    // Call a host function and return to the caller
+    setD(0, callHostFunction(getD(0)));
+    return true;
+}
+```
+
+The default implementations return `false`, so the exceptions are raised as usual.
+
 ## CPU Space Delegates
 
 Some bus cycles don't access memory, but communicate with external hardware. These CPU space cycles (function code 7) are reported by the following functions:

@@ -27,6 +27,7 @@ The functions the CPU calls to communicate with your application are protected m
 
 - **Memory access.** `read8`, `read16`, `read32`, `write8`, `write16`, `write32` are required. The functions `read16OnReset`, `read16Dasm`, `dsack`, `ciin`, `acceptsTasWrite` and `readIrqVector` are optional refinements.
 - **Notifications.** `didResetCPU`, `didHaltCPU`, `willExecute`, `didExecute`, `willInterrupt`, `didJumpToVector`, `didChangeCACR` and others inform you about what the CPU is doing. They do nothing by default. See [Using the Delegation System](/guides/howto/HowToUseDelegates).
+- **Host handlers.** `handleIllegal` and `handleTrap` let you handle illegal opcodes and `TRAP` instructions instead of raising an exception. See [Using the Delegation System](/guides/howto/HowToUseDelegates).
 - **Debugger events.** `didReachBreakpoint`, `didReachWatchpoint`, `didReachCatchpoint`, `didReachSoftstop`, `didReachSoftwareTrap` and `didLogInstruction` report debugger events. The CPU doesn't stop on its own. See [Using the Debugger](/guides/howto/HowToUseTheDebugger).
 
 ## Types

@@ -175,6 +175,40 @@ MOIRA_DEFAULT(bool ciin(u32 addr) const, return false;)
  */
 MOIRA_DEFAULT(bool acceptsTasWrite(u32 addr) const, return true;)
 
+/** @brief Lets the host handle an illegal instruction
+ *
+ * The CPU calls this function before it raises an illegal instruction
+ * exception. It is called for all opcodes that the selected CPU model doesn't
+ * implement (including ILLEGAL), but not for the line A and line F opcodes.
+ * Some systems use illegal opcodes to call host functions.
+ *
+ * If the function returns true, the exception is skipped and the CPU
+ * continues at the address in pc. On entry, pc points behind the instruction
+ * words read so far. The host may change it and the CPU registers to
+ * redirect the program. If the function returns false (the default), the
+ * exception is raised as usual.
+ *
+ * @param opcode  The illegal opcode
+ * @param pc      The address of the next instruction
+ */
+MOIRA_DEFAULT(bool handleIllegal(u16 opcode, u32 &pc), return false;)
+
+/** @brief Lets the host handle a TRAP instruction
+ *
+ * The CPU calls this function before it raises the exception of a TRAP #n
+ * instruction. Some systems use TRAP to call host functions.
+ *
+ * If the function returns true, the exception is skipped and the CPU
+ * continues at the address in pc. On entry, pc points behind the TRAP
+ * instruction. The host may change it and the CPU registers to redirect the
+ * program. If the function returns false (the default), the exception is
+ * raised as usual.
+ *
+ * @param nr  The trap number (0 - 15)
+ * @param pc  The address of the next instruction
+ */
+MOIRA_DEFAULT(bool handleTrap(u8 nr, u32 &pc), return false;)
+
 /** @brief Answers an interrupt acknowledge cycle
  *
  * The CPU calls this function when it processes an interrupt, after it has

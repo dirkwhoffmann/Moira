@@ -45,12 +45,43 @@ public:
 
     bool acceptsTasWrite(u32 addr) const override { tasWrites.push_back(addr); return acceptTas; }
 
+    // Illegal instructions and traps
+    struct Call { u16 code; u32 pc; };
+    std::vector<Call> illegalCalls, trapCalls;
+    bool handle = false;        // Answer of the delegates
+    u32 redirect = 0;           // If nonzero, the delegates redirect the program to this address
+
+    bool handleIllegal(u16 opcode, u32 &pc) override
+    {
+        illegalCalls.push_back({ opcode, pc });
+        if (handle && redirect) pc = redirect;
+        return handle;
+    }
+    bool handleTrap(u8 nr, u32 &pc) override
+    {
+        trapCalls.push_back({ nr, pc });
+        if (handle && redirect) pc = redirect;
+        return handle;
+    }
+
+    // Exception handlers
+    static constexpr u32 illegalHandler = 0x3000;
+    static constexpr u32 trapHandler = 0x3100;
+    static constexpr u32 redirected = 0x1100;
+
     HookCPU(CPUModel model, std::initializer_list<u16> code)
     {
         setModel(model);
 
         write32(0, stackStart);
         write32(4, codeStart);
+        write32(4 * 4, illegalHandler);
+        for (int i = 32; i < 48; i++) write32(4 * i, trapHandler);
+
+        // Each handler (and the redirection target) loads its own marker into D7
+        write16(illegalHandler, 0x7E01);        // MOVEQ #1,D7
+        write16(trapHandler, 0x7E02);           // MOVEQ #2,D7
+        write16(redirected, 0x7E03);            // MOVEQ #3,D7
 
         u32 addr = codeStart;
         for (u16 w : code) { write16(addr, w); addr += 2; }
@@ -133,6 +164,99 @@ TEST_CASE("A rejected TAS write keeps the data cache coherent")
         CHECK(cpu.ram[HookCPU::data] == (accept ? 0x92 : 0x12));
         CHECK(cpu.getD(1) == 0x12);
         CHECK(cpu.getD(2) == (accept ? 0x92 : 0x12));
+    }
+}
+
+/* Runs an instruction that ends up in handleIllegal() or handleTrap(), followed
+ * by MOVEQ #4,D7. Afterwards, D7 tells where the program has continued.
+ */
+static void runHooked(HookCPU &cpu, bool handle, u32 redirect)
+{
+    cpu.handle = handle;
+    cpu.redirect = redirect;
+    cpu.run(2);
+}
+
+static constexpr u32 continued = 4, illegalTaken = 1, trapTaken = 2, redirectTaken = 3;
+
+TEST_CASE("Illegal instructions can be handled by the host")
+{
+    for (auto model : models) {
+
+        CAPTURE(model);
+
+        struct { bool handle; u32 redirect; u32 marker; } cases[] = {
+
+            { false, 0, illegalTaken },
+            { true, 0, continued },
+            { true, HookCPU::redirected, redirectTaken }
+        };
+
+        for (auto &c : cases) {
+
+            HookCPU cpu(model, { 0x4AFC, 0x7E04 });     // ILLEGAL, MOVEQ #4,D7
+            runHooked(cpu, c.handle, c.redirect);
+
+            REQUIRE(cpu.illegalCalls.size() == 1);
+            CHECK(cpu.illegalCalls[0].code == 0x4AFC);
+            CHECK(cpu.illegalCalls[0].pc == HookCPU::codeStart + 2);
+            CHECK(cpu.getD(7) == c.marker);
+
+            // A handled instruction doesn't touch the stack
+            if (c.handle) CHECK(cpu.getA(7) == HookCPU::stackStart);
+        }
+    }
+}
+
+TEST_CASE("Unimplemented opcodes are passed to the host")
+{
+    // MOVEC doesn't exist on the 68000
+    HookCPU cpu1(CPUModel::M68000, { 0x4E7A, 0x7E04 });
+    runHooked(cpu1, true, 0);
+    REQUIRE(cpu1.illegalCalls.size() == 1);
+    CHECK(cpu1.illegalCalls[0].code == 0x4E7A);
+    CHECK(cpu1.illegalCalls[0].pc == HookCPU::codeStart + 2);
+    CHECK(cpu1.getD(7) == continued);
+
+    // MOVEC with an invalid control register has read its extension word
+    HookCPU cpu2(CPUModel::M68010, { 0x4E7A, 0x0FFF, 0x7E04 });
+    runHooked(cpu2, true, 0);
+    REQUIRE(cpu2.illegalCalls.size() == 1);
+    CHECK(cpu2.illegalCalls[0].pc == HookCPU::codeStart + 4);
+    CHECK(cpu2.getD(7) == continued);
+
+    // Line A and line F opcodes raise their own exceptions
+    HookCPU cpu3(CPUModel::M68000, { 0xA000, 0x7E04 });
+    runHooked(cpu3, true, 0);
+    CHECK(cpu3.illegalCalls.empty());
+}
+
+TEST_CASE("TRAP instructions can be handled by the host")
+{
+    for (auto model : models) {
+
+        CAPTURE(model);
+
+        struct { bool handle; u32 redirect; u32 marker; } cases[] = {
+
+            { false, 0, trapTaken },
+            { true, 0, continued },
+            { true, HookCPU::redirected, redirectTaken }
+        };
+
+        for (auto &c : cases) {
+
+            HookCPU cpu(model, { 0x4E43, 0x7E04 });     // TRAP #3, MOVEQ #4,D7
+            runHooked(cpu, c.handle, c.redirect);
+
+            REQUIRE(cpu.trapCalls.size() == 1);
+            CHECK(cpu.trapCalls[0].code == 3);
+            CHECK(cpu.trapCalls[0].pc == HookCPU::codeStart + 2);
+            CHECK(cpu.getD(7) == c.marker);
+            CHECK(cpu.illegalCalls.empty());
+
+            if (c.handle) CHECK(cpu.getA(7) == HookCPU::stackStart);
+        }
     }
 }
 
