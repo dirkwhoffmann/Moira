@@ -1984,6 +1984,87 @@ TEST_CASE("The MMU marks read-modify-write cycles (68030)")
     CHECK(cpu.reg.pc0 == TestCPU::codeStart + 2);   // Behind TAS
 }
 
+/* The MMU treats both cycles of a read-modify-write operation as a write:
+ * "a write access or a read-modify-write access to the logical address
+ * corresponding to this entry causes a bus error exception to be taken
+ * immediately" (MC68030UM 9.4, WP), and "an access is considered to be a write
+ * for updating purposes if either the R/W or RMC signal is low" (9.5.1.1).
+ */
+TEST_CASE("Read-modify-write cycles count as writes (68030)")
+{
+    SUBCASE("Write protection") {
+
+        // The fault is taken in the read cycle, before the operand is tested
+        TestCPU cpu(CPUModel::M68030);
+        setupShortTables(cpu);
+        cpu.write8(0x6000, 0x00);                   // Logical 0x4000 (write protected)
+        cpu.reg.a[0] = 0x4000;
+        cpu.reg.sr.z = false;
+        cpu.run({ 0x4AD0 });                        // TAS (A0)
+
+        u32 sp = cpu.reg.sp;
+        CHECK(cpu.reg.pc0 == 0x1800);
+        CHECK(cpu.read16(sp + 6) == (0xB000 | 2 * 4));          // Long format (read cycle)
+        CHECK(cpu.read16(sp + 0x0A) == (SSW030::DF | SSW030::RM | SSW030::RW | SSW030::SIZ_B | FC::SUPERVISOR_DATA));
+        CHECK(cpu.read32(sp + 0x10) == 0x4000);
+        CHECK(cpu.read8(0x6000) == 0x00);
+    }
+
+    SUBCASE("Write protection (cached operand)") {
+
+        // "The read portion of a read-modify-write operation is forced to miss
+        // in the data cache" (7.3.3), so the cached operand does not hide the fault
+        TestCPU cpu(CPUModel::M68030);
+        setupShortTables(cpu);
+        cpu.setCACR(CACR::ED);
+        cpu.reg.a[0] = 0x4000;                      // Write protected
+        cpu.run({ 0x2010, 0x4AD0 }, 2);             // MOVE.L (A0),D0; TAS (A0)
+
+        u32 sp = cpu.reg.sp;
+        CHECK(cpu.reg.pc0 == 0x1800);
+        CHECK(cpu.read16(sp + 6) == (0xB000 | 2 * 4));          // Long format (read cycle)
+        CHECK((cpu.read16(sp + 0x0A) & (SSW030::RM | SSW030::RW)) == (SSW030::RM | SSW030::RW));
+    }
+
+    SUBCASE("Modified bit") {
+
+        // A CAS that does not write still marks the page as modified
+        TestCPU cpu(CPUModel::M68030);
+        setupShortTables(cpu);
+        cpu.write32(0x7000, 0x11111111);            // Logical 0x5000
+        cpu.reg.a[0] = 0x5000;
+        cpu.reg.d[1] = 0x22222222;                  // Compare operand (differs)
+        cpu.run({ 0x0ED0, 0x0081 });                // CAS.L D1,D2,(A0)
+
+        CHECK(cpu.reg.pc0 == TestCPU::codeStart + 4);
+        CHECK((cpu.read32(tableB + 4 * 5) & 0x10) != 0);        // M
+    }
+
+    SUBCASE("Transparent translation") {
+
+        // "The read/write mask bit (RWM) must be set for transparent translation
+        // of addresses used by instructions that execute read-modify-write
+        // operations. Otherwise, neither the read nor write portions of
+        // read-modify-write operations are mapped transparently" (9.3).
+        for (bool rwm : { false, true }) {
+
+            TestCPU cpu(CPUModel::M68030);
+            setupShortTables(cpu);
+            cpu.write8(0x2100, 0x01);               // Transparent
+            cpu.write8(0x5100, 0x02);               // Logical 0x2100 through the tables
+
+            // TT0 matches supervisor data reads in 0x00xxxxxx
+            cpu.mmu.mmu030.tt0 = 0x8000 | 0x0200 | (rwm ? 0x0100 : 0) | FC::SUPERVISOR_DATA << 4;
+            cpu.reg.a[0] = 0x2100;
+            cpu.run({ 0x4AD0 });                    // TAS (A0)
+
+            CHECK(cpu.reg.pc0 == TestCPU::codeStart + 2);
+            CHECK(cpu.read8(0x2100) == (rwm ? 0x81 : 0x01));
+            CHECK(cpu.read8(0x5100) == (rwm ? 0x02 : 0x82));
+        }
+    }
+}
+
 /* peek() translates an address like the CPU, but without side effects. It is
  * meant for debuggers, which must not change the state of the emulated machine.
  */

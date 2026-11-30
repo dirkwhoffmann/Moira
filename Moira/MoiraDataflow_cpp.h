@@ -761,9 +761,11 @@ Moira::read(u32 addr)
         if (dataCycle.completed) { u32 val; if (completesDataCycle<S, false>(addr, val)) return val; }
     }
 
-    // Route data accesses through the data cache (68030)
+    // Route data accesses through the data cache (68030). "The read portion of
+    // a read-modify-write operation is forced to miss in the data cache"
+    // (MC68030UM 7.3.3).
     if constexpr (C == Core::C68020 && AS == AddrSpace::DATA) {
-        if (dCache.active) return readDataCache<C, S, F>(addr);
+        if (dCache.active && !rmwCycle) return readDataCache<C, S, F>(addr);
     }
 
     if constexpr (C == Core::C68000) {

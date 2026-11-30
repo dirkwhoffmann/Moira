@@ -197,20 +197,29 @@ MMU030::testTT(u32 ttx, u32 addr, u8 fc, bool rw)
 }
 
 std::optional<u32>
-MMU030::translate(u32 addr, u8 fc, bool write, bool *ci)
+MMU030::translate(u32 addr, u8 fc, bool write, bool *ci, bool rmw)
 {
     if (ci) *ci = false;
 
     // CPU space accesses are not translated and not cached
     if (fc == 7) { if (ci) *ci = true; return addr; }
 
-    // Check if transparent translation applies (the TT registers have a CI bit, too)
+    // Check if transparent translation applies (the TT registers have a CI bit, too).
+    // Without RWM, "neither the read nor write portions of read-modify-write
+    // operations are mapped transparently" (MC68030UM 9.3).
     for (u32 ttx : { tt0, tt1 }) {
+        if (rmw && !(ttx & (1 << 8))) continue;
         if (testTT(ttx, addr, fc, !write)) { if (ci) *ci = ttx & (1 << 10); return addr; }
     }
 
+    // Both cycles of a read-modify-write operation count as a write, for the
+    // write protection and for the modified bit: "An access is considered to
+    // be a write for updating purposes if either the R/W or RMC signal is low"
+    // (MC68030UM 9.5.1.1).
+    bool update = write || rmw;
+
     // Check the cache
-    auto line = atcFind(addr, fc, write);
+    auto line = atcFind(addr, fc, update);
 
     // On a cache miss, walk the tables and update the cache
     if (!line) {
@@ -222,7 +231,7 @@ MMU030::translate(u32 addr, u8 fc, bool write, bool *ci)
         // the access takes the bus error when it is retried (MC68030UM 9.2.1,
         // 9.4). A frame supplied by the host is passed on.
         try {
-            physAddr = walk(addr, fc, write, context);
+            physAddr = walk(addr, fc, update, context);
             status = context.status();
         } catch (const BusError &e) {
             if (e.custom) throw;
@@ -236,8 +245,8 @@ MMU030::translate(u32 addr, u8 fc, bool write, bool *ci)
     // Invalid descriptors and supervisor violations cause a bus error
     if (e.busError) return std::nullopt;
 
-    // And so do write accesses to write-protected pages
-    if (write && e.wp) return std::nullopt;
+    // And so do write and read-modify-write accesses to write-protected pages
+    if (update && e.wp) return std::nullopt;
 
     if (ci) *ci = e.ci;
     return e.physical | (addr & pageMask());
