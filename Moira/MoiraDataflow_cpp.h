@@ -252,7 +252,9 @@ Moira::computeEAfull(u32 an)
     // Check if index is present
     if (!is) xn = (lw ? readR(rn) : SEXT<Word>(readR(rn))) << scale;
 
-    // Compute effective address
+    // Compute effective address (fetching the indirect address is no read-modify-write cycle)
+    bool rmw = rmwCycle;
+    rmwCycle = false;
     if (iis & 0b100) {
         result = readM<C, M, Long>(an + bd) + xn + od;
     } else if (iis & 0b011) {
@@ -260,6 +262,7 @@ Moira::computeEAfull(u32 an)
     } else {
         result = an + bd + xn;
     }
+    rmwCycle = rmw;
 
     // Add the number of extra cycles consumed in this addressing mode
     budget.penalty += penaltyCycles<C, M, S>(ext);
@@ -1234,6 +1237,14 @@ Moira::completeBusError(BusError &e, u32 addr, bool instructionFetch)
 
         e.stackFrame.ssw = (prog ? SSW030::FB | SSW030::RB : SSW030::DF) | size | (fc & 7);
         if (!W) e.stackFrame.ssw |= SSW030::RW;
+
+        // A read-modify-write cycle (CAS, CAS2, TAS) is marked by RM. The program
+        // counter points behind the instruction, as all extension words have been
+        // consumed. It is stacked to let RTE skip the instruction (see DataCycle).
+        if (rmwCycle && !prog && cpuModel >= CPUModel::M68EC030) {
+            e.stackFrame.ssw |= SSW030::RM;
+            e.stackFrame.pc = reg.pc;
+        }
 
         // The 68030 stacks the logical address of the faulted data cycle. A
         // handler accesses "the location indicated by the data fault address in

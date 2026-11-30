@@ -1954,6 +1954,36 @@ TEST_CASE("Host bus errors stack the logical address (68030)")
     }
 }
 
+/* A fault detected by the MMU marks a read-modify-write cycle like a fault
+ * signaled by the host. If the handler clears DF, RTE regards the entire
+ * instruction as done (MC68030UM 8.2.2).
+ */
+TEST_CASE("The MMU marks read-modify-write cycles (68030)")
+{
+    TestCPU cpu(CPUModel::M68030);
+    setupShortTables(cpu);
+
+    u32 addr = 0x1800;
+    for (u16 w : { u16(0x5287),                                 // ADDQ.L #1,D7
+                   u16(0x026F), u16(0xFEFF), u16(0x000A),       // ANDI.W #$FEFF,$A(A7)   (clear DF)
+                   u16(0x4E73) }) {                             // RTE
+        cpu.write16(addr, w); addr += 2;
+    }
+    cpu.reg.a[0] = 0x3000;                          // Invalid page
+    cpu.reg.d[7] = 0;
+    cpu.run({ 0x4AD0 });                            // TAS (A0)
+
+    u32 sp = cpu.reg.sp;
+    CHECK(cpu.reg.pc0 == 0x1800);
+    CHECK((cpu.read16(sp + 0x0A) & SSW030::RM) != 0);
+    CHECK(cpu.read32(sp + 0x10) == 0x3000);
+
+    for (int i = 0; i < 3; i++) cpu.execute();      // Handler
+
+    CHECK(cpu.reg.d[7] == 1);                       // A single bus error
+    CHECK(cpu.reg.pc0 == TestCPU::codeStart + 2);   // Behind TAS
+}
+
 /* peek() translates an address like the CPU, but without side effects. It is
  * meant for debuggers, which must not change the state of the emulated machine.
  */
