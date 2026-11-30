@@ -57,7 +57,7 @@ public:
     TestRunner();
     virtual ~TestRunner();
 
-    // Returns the runner of this process (used by the reference facades)
+    // Returns the runner of this process (used by the reference adapters)
     static TestRunner &get();
 
 

@@ -1167,7 +1167,15 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		50F700000000000000000009 /* Musashi Adapter */ = {
+		50F70000000000000000000E /* Adapters */ = {
+			isa = PBXGroup;
+			children = (
+				50F700000000000000000009 /* Musashi */,
+			);
+			path = Adapters;
+			sourceTree = "<group>";
+		};
+		50F700000000000000000009 /* Musashi */ = {
 			isa = PBXGroup;
 			children = (
 				50F70000000000000000000C /* CMakeLists.txt */,
@@ -1175,8 +1183,7 @@
 				50F70000000000000000000B /* MusashiAdapter.cpp */,
 				50F70000000000000000000D /* README.md */,
 			);
-			name = "Musashi Adapter";
-			path = Adapters/Musashi;
+			path = Musashi;
 			sourceTree = "<group>";
 		};
 		5028B100288D9EA600047C20 /* Musashi */ = {
@@ -1414,7 +1421,7 @@
 				50F57DF430A3C59300EDBDBA /* README.md */,
 				50F57DF530A3C59C00EDBDBA /* LICENSE */,
 				50804E082386A4CE004D3EC2 /* Moira */,
-				50F700000000000000000009 /* Musashi Adapter */,
+				50F70000000000000000000E /* Adapters */,
 				50F300000000000000000002 /* Examples */,
 				5054686328A6642900028727 /* Tests */,
 				50804E072386A4CE004D3EC2 /* Products */,
