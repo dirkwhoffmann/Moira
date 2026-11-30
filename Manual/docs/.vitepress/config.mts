@@ -77,7 +77,8 @@ const classes = ['Moira', 'Debugger', 'Guards', 'Breakpoints', 'Watchpoints', 'C
                  'SoftwareTraps', 'SoftwareTrap', 'Guard']
 const fpuClasses = ['FPU', 'FpuEnv', 'MFloat80', 'FpuFormats']
 const mmuClasses = ['MMU', 'MMU030', 'MMU040']
-const grouped = [...classes, ...fpuClasses, ...mmuClasses]
+const snapshotClasses = ['ByteWriter', 'ByteReader', 'Checksummer', 'SnapshotError']
+const grouped = [...classes, ...fpuClasses, ...mmuClasses, ...snapshotClasses]
 
 // Structs, grouped by what they are for. The first matching rule decides.
 const structKinds: [string, RegExp][] = [
@@ -148,10 +149,12 @@ export default defineConfig({
         { text: 'API', collapsed: false, items: [
           { text: 'Overview', link: '/api/overview' },
           { text: 'Configuration', link: '/api/ConfigOptions' },
+          { text: 'Snapshots', link: '/api/Snapshots' },
           ...apiClasses(classes),
         ] },
         { text: 'FPU', collapsed: false, items: apiClasses(fpuClasses) },
         { text: 'MMU', collapsed: false, items: apiClasses(mmuClasses) },
+        { text: 'Snapshots', collapsed: false, items: apiClasses(snapshotClasses) },
         { text: 'Structs', collapsed: true, items: structGroups() },
         { text: 'Enumerations', collapsed: true, items: enumItems() },
         { text: 'More', collapsed: false, items: [

@@ -20,6 +20,8 @@ All symbols live in the namespace `moira`. The name can be changed at compile ti
 | [moira::MFloat80](/api/moira-MFloat80) | The 80-bit extended precision value type. |
 | [moira::FpuFormats](/api/moira-FpuFormats) | Conversions between `MFloat80` and the memory formats of the FPU. |
 | [moira::MMU](/api/moira-MMU) | The memory management unit. Dispatches to [MMU030](/api/moira-MMU030) or [MMU040](/api/moira-MMU040). |
+| [moira::ByteWriter](/api/moira-ByteWriter), [moira::ByteReader](/api/moira-ByteReader) | Archives that write a snapshot into a byte buffer and read it back. See [Snapshots](/api/Snapshots). |
+| [moira::Checksummer](/api/moira-Checksummer) | An archive that computes a checksum of the CPU state. |
 
 ## Delegates
 

@@ -9,6 +9,8 @@ Moira can save its configuration and its state and restore them later. This is t
 | `checksum()` | Computes a 64-bit checksum of the configuration and the state. |
 | `clearState()` | Restores the power-up state. |
 
+The [Snapshots](/api/Snapshots) page of the API reference describes the functions and archives in detail.
+
 ## Writing and Reading a Snapshot
 
 `MoiraSerialization.h` provides two archives that store the values in a byte buffer:
