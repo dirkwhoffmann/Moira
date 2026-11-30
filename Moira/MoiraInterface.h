@@ -180,7 +180,9 @@ MOIRA_DEFAULT(bool acceptsTasWrite(u32 addr) const, return true;)
  * The CPU calls this function before it raises an illegal instruction
  * exception. It is called for all opcodes that the selected CPU model doesn't
  * implement (including ILLEGAL), but not for the line A and line F opcodes.
- * Some systems use illegal opcodes to call host functions.
+ * On the 68010 and later, it is also called for BKPT after the breakpoint
+ * acknowledge cycle, because BKPT raises an illegal instruction exception,
+ * too. Some systems use illegal opcodes to call host functions.
  *
  * If the function returns true, the exception is skipped and the CPU
  * continues at the address in pc. On entry, pc points behind the instruction

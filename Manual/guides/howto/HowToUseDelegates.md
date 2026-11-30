@@ -71,7 +71,7 @@ Two functions let your application take over an exception before it is raised. S
 
 - `bool handleIllegal(u16 opcode, u32 &pc)`
 
-    Called before an illegal instruction exception is raised, for all opcodes that the selected CPU model doesn't implement (including `ILLEGAL`). Line A and line F opcodes raise their own exceptions and are not passed.
+    Called before an illegal instruction exception is raised, for all opcodes that the selected CPU model doesn't implement (including `ILLEGAL`). On the 68010 and later, `BKPT` is passed, too, after the breakpoint acknowledge cycle. Line A and line F opcodes raise their own exceptions and are not passed.
 
 - `bool handleTrap(u8 nr, u32 &pc)`
 

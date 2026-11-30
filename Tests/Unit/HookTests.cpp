@@ -260,6 +260,26 @@ TEST_CASE("Unimplemented opcodes are passed to the host")
     CHECK(cpu3.illegalCalls.empty());
 }
 
+TEST_CASE("BKPT is passed to the host after the breakpoint acknowledge cycle")
+{
+    for (auto model : models) {
+
+        CAPTURE(model);
+
+        for (bool handle : { false, true }) {
+
+            HookCPU cpu(model, { 0x484B, 0x7E04 });     // BKPT #3, MOVEQ #4,D7
+            runHooked(cpu, handle, 0);
+
+            // BKPT doesn't exist on the 68000 and is an illegal opcode there
+            REQUIRE(cpu.illegalCalls.size() == 1);
+            CHECK(cpu.illegalCalls[0].code == 0x484B);
+            CHECK(cpu.illegalCalls[0].pc == HookCPU::codeStart + 2);
+            CHECK(cpu.getD(7) == (handle ? continued : illegalTaken));
+        }
+    }
+}
+
 TEST_CASE("TRAP instructions can be handled by the host")
 {
     for (auto model : models) {

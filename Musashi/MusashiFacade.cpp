@@ -111,6 +111,9 @@ bool busErrorPending = false;
 // Set while the illegal instruction or trap callback runs. m68k_set_reg(M68K_REG_PC) redirects the program.
 u32 *handlerPC = nullptr;
 
+// Set while the CPU processes an exception or is redirected from outside. Every change of the program counter is reported then.
+bool reportAllJumps = false;
+
 // Instruction bytes for m68k_disassemble_raw()
 const unsigned char *rawData = nullptr;
 u32 rawBase = 0;
@@ -283,8 +286,25 @@ void applyPendingJump()
     if (state.jumpPending) {
 
         state.jumpPending = false;
+        reportAllJumps = true;
         cpu().jump(state.jumpTarget);
+        reportAllJumps = false;
     }
+}
+
+// Musashi doesn't report the program counter changes of these instructions
+bool isQuietBranch(u16 opcode, CPUModel model)
+{
+    // Bcc, BRA, BSR with an 8-bit or 16-bit displacement (a 32-bit displacement exists on the 68020 and later)
+    if ((opcode & 0xF000) == 0x6000) return (opcode & 0xFF) != 0xFF || model < CPUModel::M68EC020;
+
+    // DBcc
+    if ((opcode & 0xF0F8) == 0x50C8) return true;
+
+    // FBcc, FDBcc
+    if ((opcode & 0xFF80) == 0xF280 || (opcode & 0xFFF8) == 0xF248) return true;
+
+    return false;
 }
 
 // Wraps a memory callback. A bus error signaled inside the callback aborts the access.
@@ -545,15 +565,24 @@ Moira::didExecute(const char *func, Instr I, Mode M, Size S, u16 opcode)
 }
 
 void Moira::willAccessBus(u32 addr, Size size, bool write) { }
-void Moira::willExecute(M68kException exc, u16 vector) { }
+void
+Moira::willExecute(M68kException exc, u16 vector)
+{
+    reportAllJumps = true;
+}
 void Moira::didExecute(M68kException exc, u16 vector) { }
-void Moira::willInterrupt(u8 level) { }
+void
+Moira::willInterrupt(u8 level)
+{
+    reportAllJumps = true;
+}
 void Moira::didJumpToVector(int nr, u32 addr) { }
 
 void
 Moira::didChangePC(u32 addr)
 {
-    CALL_PC_CHANGED(addr);
+    // While an instruction is executed, IRD holds its opcode
+    if (reportAllJumps || !isQuietBranch(queue.ird, cpuModel)) CALL_PC_CHANGED(addr);
 }
 
 void
@@ -666,11 +695,24 @@ void m68k_pulse_reset(void)
     state.jumpPending = false;
     c.setIPL(0);
 
+    // Musashi keeps the data and address registers (as the real CPU does)
+    u32 d[8], a[7];
+    for (int i = 0; i < 8; i++) d[i] = c.getD(i);
+    for (int i = 0; i < 7; i++) a[i] = c.getA(i);
+
+    // Musashi reports address 0 before it reads the reset vectors
+    CALL_PC_CHANGED(0);
+
     // Reset the CPU. The next call to m68k_execute() accounts for the elapsed cycles.
     auto start = c.getClock();
+    reportAllJumps = true;
     c.reset();
+    reportAllJumps = false;
     state.resetCycles = int(c.getClock() - start);
     state.ppc = c.getPC();
+
+    for (int i = 0; i < 8; i++) c.setD(i, d[i]);
+    for (int i = 0; i < 7; i++) c.setA(i, a[i]);
 
     // End the current timeslice
     if (inSlice) sliceEnd = c.getClock();
@@ -710,6 +752,7 @@ int m68k_execute(int num_cycles)
             state.ir = c.getIRD();
         }
 
+        reportAllJumps = false;
         c.execute();
 
         // A stopped CPU consumes the timeslice. Interrupts are checked on the next call.

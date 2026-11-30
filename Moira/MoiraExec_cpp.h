@@ -1506,6 +1506,14 @@ Moira::execBkpt(u16 opcode)
     willExecute(CpuSpaceType::BREAKPOINT, opcode & 7);
     didExecute(CpuSpaceType::BREAKPOINT, opcode & 7);
 
+    // Without a breakpoint handler, BKPT raises an illegal instruction exception. Let the host handle it.
+    if (u32 pc = reg.pc; handleIllegal(opcode, pc)) {
+
+        if (pc == reg.pc) prefetch<C, POLL>(); else fullPrefetchAt<C, POLL>(pc & ~1);
+        FINALIZE
+        return;
+    }
+
     execException<C>(M68kException::BKPT);
 
     //           00  10  20        00  10  20        00  10  20
