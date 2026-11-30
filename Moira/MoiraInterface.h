@@ -197,7 +197,7 @@ MOIRA_DEFAULT(bool handleIllegal(u16 opcode, u32 &pc), return false;)
 
 /** @brief Lets the host handle a TRAP instruction
  *
- * The CPU calls this function before it raises the exception of a TRAP #n
+ * The CPU calls this function before it raises the exception of a TRAP
  * instruction. Some systems use TRAP to call host functions.
  *
  * If the function returns true, the exception is skipped and the CPU

@@ -1,6 +1,6 @@
 # Running the Examples
 
-This page runs the two example programs that come with Moira. It assumes that you have built Moira as described in [Installation](/overview/Installation).
+This page runs the three example programs that come with Moira. It assumes that you have built Moira as described in [Installation](/overview/Installation).
 
 ## Fibonacci
 
@@ -48,6 +48,16 @@ An assembled program (Motorola S-record format) is passed with `--file`:
 ```
 
 The option `--trace` prints every executed instruction, and `--model` selects the CPU model (e.g. `--model 68030`). Run `easy68k --help` for all options.
+
+## Musashi
+
+The third example is the example program of [Musashi](https://github.com/kstenerud/Musashi), taken unchanged and running on Moira's Musashi facade. It emulates a small computer with an input and an output device:
+
+```bash
+./build/Examples/Musashi/sim Examples/Musashi/program.bin
+```
+
+The program echoes the keys you type, one per second. The `~` key triggers a non-maskable interrupt, which makes the program reset itself, and `ESC` quits. [Replacing Musashi](/guides/howto/HowToReplaceMusashi) explains how the facade works.
 
 ## Next Steps
 

@@ -44,7 +44,7 @@ const overviewGroups: [string, string, string[]][] = [
 const guideGroups: [string, string, string[]][] = [
   ['How-to guides', 'howto', ['HowToUseTheCpu', 'HowToUseTheDisassembler', 'HowToUseTheDebugger',
                               'HowToUseDelegates', 'HowToEmulateAddressErrors', 'HowToEmulateBusErrors', 'HowToUseTheFpu', 'HowToUseTheMmu',
-                              'HowToOverclockTheCpu', 'HowToSaveSnapshots']],
+                              'HowToOverclockTheCpu', 'HowToSaveSnapshots', 'HowToReplaceMusashi']],
   ['Concepts', 'concepts', ['TimingModel', 'MainExecutionFunction', 'InstructionHandlers', 'CompatibilityModes']],
 ]
 
