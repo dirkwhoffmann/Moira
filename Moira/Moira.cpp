@@ -520,6 +520,7 @@ Moira::reset()
     reg.pc = (read16OnReset(6) & ~0x1) | reg.pc << 16;
 
     // Fill the prefetch queue
+    if constexpr (MOIRA_NOTIFY_PC) didChangePC(reg.pc);
     SYNC(4);
     queue.irc = read16OnReset(reg.pc & addrMask<C>());
     SYNC(2);

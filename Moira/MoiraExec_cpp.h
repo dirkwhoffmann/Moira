@@ -2659,6 +2659,7 @@ Moira::execJsr(u16 opcode)
         // Fetch the first word of the subroutine before pushing
         u32 ret = reg.pc;
         reg.pc = ea;
+        if constexpr (MOIRA_NOTIFY_PC) didChangePC(ea);
         bool pushing = false;
         try {
             queue.irc = (u16)read<C, AddrSpace::PROG, Word>(ea);

@@ -16,6 +16,7 @@ target_compile_definitions(moira PUBLIC MOIRA_PRECISE_TIMING=true)
 | `MOIRA_EMULATE_ADDRESS_ERROR` | `false` | Emulates address errors |
 | `MOIRA_EMULATE_BUS_ERROR` | `false` | Lets the 68020 and later restart an instruction after a bus error |
 | `MOIRA_REPORT_BUS_ACCESS` | `false` | Calls `willAccessBus()` before each operand access |
+| `MOIRA_NOTIFY_PC` | `false` | Calls `didChangePC()` when the program counter changes |
 | `MOIRA_EMULATE_FC` | `true` | Emulates the function code pins |
 | `MOIRA_EMULATE_ICACHE` | `true` | Emulates the instruction cache (68020 and 68030) |
 | `MOIRA_EMULATE_DCACHE` | `true` | Emulates the data cache (68030) |
@@ -57,6 +58,12 @@ target_compile_definitions(moira PUBLIC MOIRA_PRECISE_TIMING=true)
 - `MOIRA_REPORT_BUS_ACCESS`
 
   If enabled, `willAccessBus()` is called before the bus cycles of each operand access. A long word access that is split into several bus cycles is reported once. The option is intended for test environments that trace the operand accesses.
+
+  Disable to gain speed.
+
+- `MOIRA_NOTIFY_PC`
+
+  If enabled, `didChangePC()` is called whenever program execution continues at a new address, before the CPU fetches from there. The option is intended for systems with banked memory. See [Using the Delegation System](/guides/howto/HowToUseDelegates).
 
   Disable to gain speed.
 

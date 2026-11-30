@@ -50,6 +50,10 @@ vAmiga, for example, uses `didExecute()` for `RESET` to reset the external hardw
 
     Called before a data operand is read or written, with the logical address and the size of the operand. A long word access that Moira splits into several bus cycles is reported only once. The delegate is only called if `MOIRA_REPORT_BUS_ACCESS` is enabled. It is intended for test environments that trace the operand accesses of the CPU.
 
+- `void didChangePC(u32 addr)`
+
+    Called whenever program execution continues at a new address, before the CPU fetches the first instruction word from there. This is the case for jumps, taken branches, subroutine calls and returns, `RTE`, exceptions and resets. `addr` is the address of the next instruction. Systems with banked memory can use this delegate to prepare the memory the CPU fetches from. The delegate is only called if `MOIRA_NOTIFY_PC` is enabled. Because the CPU reports every refill of its prefetch queue, a few instructions also report the address of the next sequential instruction, e.g. `DBcc` on the 68000 when the loop ends.
+
 ## Exception Delegates
 
 These functions are called when the CPU processes an exception:

@@ -325,6 +325,24 @@ MOIRA_DELEGATE(void willInterrupt(u8 level))
  */
 MOIRA_DELEGATE(void didJumpToVector(int nr, u32 addr))
 
+/** @brief Called when the program counter is loaded with a new address
+ *
+ * The CPU calls this function whenever program execution continues at a new
+ * address, before it fetches the first instruction word from there. This is
+ * the case for jumps, taken branches, subroutine calls and returns, RTE,
+ * exceptions and resets. Systems with banked memory can use it to prepare
+ * the memory the CPU fetches from.
+ *
+ * The CPU reports every refill of the prefetch queue. Hence, a few
+ * instructions also report the address of the next sequential instruction,
+ * e.g., DBcc on the 68000 when the loop ends.
+ *
+ * @note  Only called if the option MOIRA_NOTIFY_PC is enabled.
+ *
+ * @param addr  The address of the next instruction
+ */
+MOIRA_DELEGATE(void didChangePC(u32 addr))
+
 /** @brief Called before a CPU space cycle (FC = 7) is executed
  *
  * @param type  The cycle type

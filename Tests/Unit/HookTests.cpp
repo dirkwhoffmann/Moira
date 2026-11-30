@@ -32,7 +32,7 @@ public:
     static constexpr u32 data = 0x2000;
 
     u8 read8(u32 addr) const override { return ram[addr & 0xFFFFF]; }
-    u16 read16(u32 addr) const override { return u16(read8(addr) << 8 | read8(addr + 1)); }
+    u16 read16(u32 addr) const override { reads.push_back(addr); return u16(read8(addr) << 8 | read8(addr + 1)); }
     u32 read32(u32 addr) const override { return u32(read16(addr)) << 16 | read16(addr + 2); }
     void write8(u32 addr, u8 val) const override { writes++; ram[addr & 0xFFFFF] = val; }
     void write16(u32 addr, u16 val) const override { write8(addr, u8(val >> 8)); write8(addr + 1, u8(val)); }
@@ -64,6 +64,33 @@ public:
         return handle;
     }
 
+    // Program counter changes and the word reads around them
+    struct Change { u32 addr; size_t reads; };
+    std::vector<Change> changes;
+    mutable std::vector<u32> reads;
+
+    void didChangePC(u32 addr) override { changes.push_back({ addr, reads.size() }); }
+
+    std::vector<u32> pcChanges() const
+    {
+        std::vector<u32> result;
+        for (auto &c : changes) result.push_back(c.addr);
+        return result;
+    }
+
+    // Checks that the CPU reads from the reported address right after each report. The 68020
+    // family fetches longwords, which may start with the word in front of the target.
+    bool fetchesAfterChange() const
+    {
+        for (auto &c : changes) {
+
+            bool first = c.reads < reads.size() && reads[c.reads] == c.addr;
+            bool second = c.reads + 1 < reads.size() && reads[c.reads + 1] == c.addr;
+            if (!first && !second) return false;
+        }
+        return true;
+    }
+
     // Exception handlers
     static constexpr u32 illegalHandler = 0x3000;
     static constexpr u32 trapHandler = 0x3100;
@@ -88,6 +115,8 @@ public:
         reset();
 
         writes = 0;
+        changes.clear();
+        reads.clear();
     }
 
     void run(int instructions) { for (int i = 0; i < instructions; i++) execute(); }
@@ -257,6 +286,42 @@ TEST_CASE("TRAP instructions can be handled by the host")
 
             if (c.handle) CHECK(cpu.getA(7) == HookCPU::stackStart);
         }
+    }
+}
+
+TEST_CASE("Program counter changes are reported")
+{
+    for (auto model : models) {
+
+        CAPTURE(model);
+
+        HookCPU cpu(model, { 0x4E71,                    // $1000: NOP
+                             0x6002,                    // $1002: BRA.S $1006
+                             0x4E71,                    // $1004: NOP
+                             0x4EB9, 0x0000, 0x1100,    // $1006: JSR $1100
+                             0x4E43 });                 // $100C: TRAP #3
+        cpu.write16(HookCPU::redirected, 0x4E75);       // $1100: RTS
+        cpu.run(5);
+
+        CHECK(cpu.pcChanges() == std::vector<u32> { 0x1006, 0x1100, 0x100C, HookCPU::trapHandler });
+        CHECK(cpu.fetchesAfterChange());
+        CHECK(cpu.getPC() == HookCPU::trapHandler);
+    }
+}
+
+TEST_CASE("Resets and jump() report the program counter")
+{
+    for (auto model : models) {
+
+        CAPTURE(model);
+
+        HookCPU cpu(model, { 0x4E71 });
+        cpu.reset();
+        CHECK(cpu.pcChanges() == std::vector<u32> { HookCPU::codeStart });
+
+        cpu.jump(HookCPU::redirected);
+        CHECK(cpu.pcChanges() == std::vector<u32> { HookCPU::codeStart, HookCPU::redirected });
+        CHECK(cpu.fetchesAfterChange());
     }
 }
 
