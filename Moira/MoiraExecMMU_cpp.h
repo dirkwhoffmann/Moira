@@ -166,7 +166,12 @@ Moira::translate(u32 addr, u8 fc, bool *ci)
         // Only proceed if the MMU is present and enabled
         if (!mmu.isEnabled()) return addr;
 
-        std::optional<u32> physical = mmu.translate(addr, fc, write, ci, rmwCycle);
+        // Only the operand cycles are read-modify-write cycles. CAS, CAS2, and TAS
+        // access data space, so everything in program space is a prefetch.
+        bool prog = (fc & 3) == 2;
+        bool rmw = rmwCycle && !prog;
+
+        std::optional<u32> physical = mmu.translate(addr, fc, write, ci, rmw);
     
         if (!physical) {
 
@@ -185,11 +190,10 @@ Moira::translate(u32 addr, u8 fc, bool *ci)
             } else {
 
                 u16 size = S == Byte ? SSW030::SIZ_B : S == Word ? SSW030::SIZ_W : SSW030::SIZ_L;
-                bool prog = (fc & 3) == 2;
 
                 frame.ssw = (prog ? SSW030::FB | SSW030::RB : SSW030::DF) | size | (fc & 7);
                 if (!write) frame.ssw |= SSW030::RW;
-                if (rmwCycle && !prog) frame.ssw |= SSW030::RM;
+                if (rmw) frame.ssw |= SSW030::RM;
             }
 
             throw BusError(frame, false);
