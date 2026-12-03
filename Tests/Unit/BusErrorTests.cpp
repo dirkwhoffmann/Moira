@@ -591,8 +591,7 @@ TEST_CASE("A 68030 bus error handler can complete a faulted read")
         cpu.setA(0, 0x2000);
         cpu.run({ 0x2010 });                            // MOVE.L (A0),D0
 
-        for (int i = 0; i < 3; i++) cpu.execute();      // Handler
-        cpu.execute();                                  // MOVE.L (A0),D0 (restarted)
+        for (int i = 0; i < 3; i++) cpu.execute();      // Handler; RTE ends MOVE.L (A0),D0
 
         CHECK(!cpu.isHalted());
         CHECK(cpu.getD(0) == 0xDEADF00D);
@@ -608,7 +607,7 @@ TEST_CASE("A 68030 bus error handler can complete a faulted read")
         cpu.setD(0, 0x11111111);
         cpu.run({ 0x3010 });                            // MOVE.W (A0),D0
 
-        for (int i = 0; i < 4; i++) cpu.execute();      // Handler, MOVE.W (A0),D0 (restarted)
+        for (int i = 0; i < 3; i++) cpu.execute();      // Handler; RTE ends MOVE.W (A0),D0
 
         CHECK(cpu.getD(0) == 0x1111F00D);
         CHECK(cpu.getPC0() == TestCPU::codeStart + 2);
@@ -622,7 +621,7 @@ TEST_CASE("A 68030 bus error handler can complete a faulted read")
         cpu.setA(0, 0x2000);
         cpu.run({ 0x2010, 0x2210 });                    // MOVE.L (A0),D0; MOVE.L (A0),D1
 
-        for (int i = 0; i < 4; i++) cpu.execute();      // Handler, MOVE.L (A0),D0 (restarted)
+        for (int i = 0; i < 3; i++) cpu.execute();      // Handler; RTE ends MOVE.L (A0),D0
         CHECK(cpu.getD(0) == 0xDEADF00D);
 
         cpu.execute();                                  // MOVE.L (A0),D1 faults again
@@ -641,7 +640,7 @@ TEST_CASE("A 68030 bus error handler can complete a faulted write")
     cpu.setD(0, 0x1234);
     cpu.run({ 0x3080 });                                // MOVE.W D0,(A0)
 
-    for (int i = 0; i < 4; i++) cpu.execute();          // Handler, MOVE.W D0,(A0) (restarted)
+    for (int i = 0; i < 3; i++) cpu.execute();          // Handler; RTE ends MOVE.W D0,(A0)
 
     CHECK(!cpu.isHalted());
     CHECK(cpu.getPC0() == TestCPU::codeStart + 2);
@@ -877,6 +876,143 @@ TEST_CASE("A 68030 bus error handler can complete a read-modify-write instructio
         CHECK(cpu.getPC0() == TestCPU::codeStart + 6);
         CHECK(cpu.peek16(0x3000) == 1);
     }
+}
+
+/* If the handler has completed the data cycle, RTE resumes the instruction in
+ * the middle of its execution. "Both trace and interrupt exceptions are
+ * processed only at instruction boundaries" (MC68030UM 12.7.1), so they wait
+ * until the resumed instruction has ended.
+ */
+static constexpr u32 irqHandler = 0x4600;
+static constexpr u16 rteOffset = 18;            // Location of RTE inside the counting handler
+
+static void installIrqHandler(TestCPU &cpu, int level)
+{
+    cpu.poke32(0x60 + 4 * level, irqHandler);
+    poke(cpu, irqHandler, {
+        0x5278, 0x3004,                                 // ADDQ.W #1,$3004
+        0x4E73 });                                      // RTE
+}
+
+TEST_CASE("An interrupt waits until a resumed 68030 instruction has ended")
+{
+    // MOVE.L (A0),D0 and MOVE.L D0,(A0)
+    for (u16 opcode : { 0x2010, 0x2080 }) for (u8 level : { 1, 6, 7 }) {
+
+        CAPTURE(opcode);
+        CAPTURE(int(level));
+
+        TestCPU cpu(CPUModel::M68030);
+        installCountingHandler(cpu, 0xDEADF00D);
+        installIrqHandler(cpu, level);
+        cpu.faultAddr = 0x2000;
+        cpu.setA(0, 0x2000);
+        cpu.setD(0, 0);
+        cpu.run({ opcode });
+
+        // The interrupt becomes pending while the handler executes RTE
+        runUntil(cpu, TestCPU::handler + rteOffset);
+        cpu.setIPL(level);
+        // RTE ends the resumed instruction
+        cpu.execute();
+        CHECK(cpu.getPC0() == TestCPU::codeStart + 2);
+        CHECK(cpu.peek16(0x3004) == 0);
+
+        // The interrupt is taken and returns to the next instruction
+        cpu.execute();
+        CHECK(cpu.getPC0() == irqHandler);
+        CHECK(peek32(cpu, cpu.getSP() + 2) == TestCPU::codeStart + 2);
+        cpu.setIPL(0);
+
+        runUntil(cpu, TestCPU::codeStart + 2);
+        CHECK(cpu.getPC0() == TestCPU::codeStart + 2);
+        CHECK(cpu.peek16(0x3000) == 1);                 // One fault
+        CHECK(cpu.peek16(0x3004) == 1);                 // One interrupt
+        CHECK(cpu.getD(0) == (opcode == 0x2010 ? 0xDEADF00D : 0));
+    }
+}
+
+TEST_CASE("A traced 68030 instruction ends before the trace exception and the interrupt")
+{
+    TestCPU cpu(CPUModel::M68030);
+    installCountingHandler(cpu, 0xDEADF00D);
+    installIrqHandler(cpu, 6);
+    poke(cpu, TestCPU::traceHandler, { 0x5278, 0x3006, 0x4E73 });   // ADDQ.W #1,$3006; RTE
+    cpu.faultAddr = 0x2000;
+    cpu.setA(0, 0x2000);
+    cpu.run({ 0x2010 });                                // MOVE.L (A0),D0
+
+    // Trace the faulted instruction
+    cpu.poke16(cpu.getSP(), 0x8000);
+    runUntil(cpu, TestCPU::handler + rteOffset);
+    cpu.setIPL(6);
+    cpu.execute();                                      // RTE and MOVE.L (A0),D0 (resumed)
+    CHECK(cpu.getD(0) == 0xDEADF00D);
+
+    cpu.execute();                                      // Trace exception
+    CHECK(cpu.getPC0() == TestCPU::traceHandler);
+    CHECK(peek32(cpu, cpu.getSP() + 2) == TestCPU::codeStart + 2);
+    cpu.execute();                                      // Interrupt
+    CHECK(cpu.getPC0() == irqHandler);
+    CHECK(cpu.peek16(0x3000) == 1);
+}
+
+TEST_CASE("A trace exception of RTE waits until the resumed 68030 instruction has ended")
+{
+    TestCPU cpu(CPUModel::M68030);
+    poke(cpu, TestCPU::handler, {
+        0x5278, 0x3000,                                 // ADDQ.W #1,$3000
+        0x026F, 0xFEFF, 0x000A,                         // ANDI.W #$FEFF,$A(A7) (clear DF)
+        0x2F7C, 0xDEAD, 0xF00D, 0x002C,                 // MOVE.L #$DEADF00D,$2C(A7) (DIB)
+        0x007C, 0x8000,                                 // ORI #$8000,SR
+        0x4E73 });                                      // RTE (traced)
+    poke(cpu, TestCPU::traceHandler, { 0x5278, 0x3006, 0x4E73 });   // ADDQ.W #1,$3006; RTE
+    cpu.faultAddr = 0x2000;
+    cpu.setA(0, 0x2000);
+    cpu.run({ 0x2010 });                                // MOVE.L (A0),D0
+
+    runUntil(cpu, TestCPU::traceHandler);
+    CHECK(peek32(cpu, cpu.getSP() + 2) == TestCPU::codeStart + 2);
+    CHECK(cpu.getD(0) == 0xDEADF00D);
+    runUntil(cpu, TestCPU::codeStart + 2);
+    CHECK(cpu.getPC0() == TestCPU::codeStart + 2);
+    CHECK(cpu.peek16(0x3000) == 1);                     // One fault
+    CHECK(cpu.peek16(0x3006) == 1);                     // One trace exception
+}
+
+TEST_CASE("A resumed 68030 instruction is recorded in the instruction log")
+{
+    TestCPU cpu(CPUModel::M68030);
+    installCountingHandler(cpu, 0xDEADF00D);
+    cpu.faultAddr = 0x2000;
+    cpu.setA(0, 0x2000);
+    cpu.run({ 0x2010 });                                // MOVE.L (A0),D0
+
+    runUntil(cpu, TestCPU::handler + rteOffset);
+    cpu.debugger.enableLogging();
+    cpu.execute();                                      // RTE and MOVE.L (A0),D0 (resumed)
+
+    REQUIRE(cpu.debugger.loggedInstructions() == 2);
+    CHECK(cpu.debugger.logEntryAbs(0).pc0 == TestCPU::handler + rteOffset);
+    CHECK(cpu.debugger.logEntryAbs(1).pc0 == TestCPU::codeStart);
+}
+
+TEST_CASE("A completion that is not used does not outlive the resumed instruction")
+{
+    // The handler clears DF and returns to another instruction
+    TestCPU cpu(CPUModel::M68030);
+    installCountingHandler(cpu, 0xDEADF00D);
+    installIrqHandler(cpu, 6);
+    cpu.faultAddr = 0x2000;
+    cpu.setA(0, 0x2000);
+    cpu.run({ 0x2010, 0x4E71, 0x60FE });                // MOVE.L (A0),D0; NOP; BRA.S *
+    cpu.poke32(cpu.getSP() + 2, TestCPU::codeStart + 4);
+
+    runUntil(cpu, TestCPU::codeStart + 4);
+    cpu.setIPL(6);
+    cpu.execute();                                      // BRA.S * (polls the interrupt)
+    cpu.execute();
+    CHECK(cpu.getPC0() == irqHandler);
 }
 
 TEST_SUITE_END();

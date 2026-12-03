@@ -4991,6 +4991,14 @@ Moira::execRte(u16 opcode)
     CYCLES_IP   ( 0,  0,  0,        0,  0,  0,       20, 24, 20)
 
     FINALIZE
+
+    // If the handler has completed the faulted data cycle, RTE resumes the
+    // instruction in the middle of its execution. "Both trace and interrupt
+    // exceptions are processed only at instruction boundaries" (MC68030UM
+    // 12.7.1), and there is none in between: the instruction ends here.
+    if constexpr (C == Core::C68020) {
+        if (dataCycle.completed) resumeInstruction();
+    }
 }
 
 template <Core C> void

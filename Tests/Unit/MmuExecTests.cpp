@@ -1946,7 +1946,7 @@ TEST_CASE("Host bus errors stack the logical address (68030)")
         cpu.reg.d[7] = 0;
         cpu.run({ 0x2010 });                        // MOVE.L (A0),D0
 
-        for (int i = 0; i < 5; i++) cpu.execute();  // Handler, MOVE.L (A0),D0 (restarted)
+        for (int i = 0; i < 4; i++) cpu.execute();  // Handler; RTE ends MOVE.L (A0),D0
 
         CHECK(cpu.reg.d[7] == 1);                   // A single bus error
         CHECK(cpu.reg.d[0] == 0xDEADF00D);
