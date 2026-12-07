@@ -355,6 +355,31 @@ Moira::executeUntil(i64 cycle)
 }
 
 void
+Moira::resumeInstruction()
+{
+    // The instruction starts where the prefetch queue points to
+    advancePC0();
+
+    // RTE has loaded the trace bit the instruction has been interrupted with
+    if (flags & State::TRACING) flags |= State::TRACE_EXC;
+
+    // If logging is enabled, record the resumed instruction
+    if (flags & State::LOGGING) debugger.logInstruction();
+
+    const Registers snapshot = reg;
+    const bool restartable = flags & (State::SAVE_REGS | State::MMU);
+
+    try {
+        (this->*exec[queue.ird])(queue.ird);
+    } catch (const std::exception &exc) {
+        processException(exc, restartable ? &snapshot : nullptr);
+    }
+
+    // A completion that the instruction has not used is dropped
+    dataCycle.completed = false;
+}
+
+void
 Moira::jump(u32 addr)
 {
     switch (cpuModel) {

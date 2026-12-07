@@ -1946,7 +1946,7 @@ TEST_CASE("Host bus errors stack the logical address (68030)")
         cpu.reg.d[7] = 0;
         cpu.run({ 0x2010 });                        // MOVE.L (A0),D0
 
-        for (int i = 0; i < 5; i++) cpu.execute();  // Handler, MOVE.L (A0),D0 (restarted)
+        for (int i = 0; i < 4; i++) cpu.execute();  // Handler; RTE ends MOVE.L (A0),D0
 
         CHECK(cpu.reg.d[7] == 1);                   // A single bus error
         CHECK(cpu.reg.d[0] == 0xDEADF00D);
@@ -2061,6 +2061,82 @@ TEST_CASE("Read-modify-write cycles count as writes (68030)")
             CHECK(cpu.reg.pc0 == TestCPU::codeStart + 2);
             CHECK(cpu.read8(0x2100) == (rwm ? 0x81 : 0x01));
             CHECK(cpu.read8(0x5100) == (rwm ? 0x02 : 0x82));
+        }
+    }
+}
+
+/* Only the operand cycles of CAS, CAS2, and TAS are read-modify-write cycles
+ * (MC68030UM 7.3.3). The instructions are fetched with ordinary reads: they may
+ * reside in a write-protected page, they do not modify it, and a transparent
+ * translation register matches them without RWM.
+ */
+TEST_CASE("Instruction fetches are no read-modify-write cycles (68030)")
+{
+    // Runs an instruction in logical page 0x1000
+    auto runWords = [](TestCPU &cpu, const std::vector<u16> &words) {
+
+        u32 addr = TestCPU::codeStart;
+        for (auto w : words) { cpu.write16(addr, w); addr += 2; }
+        for (int i = 0; i < 4; i++) { cpu.write16(addr, 0x4E71); addr += 2; }
+
+        cpu.reg.a[0] = 0x5000;
+        cpu.jump(TestCPU::codeStart);
+        cpu.execute();
+    };
+
+    // TAS (A0), TAS (bd.L,A0), CAS.L D1,D2,(A0), CAS.L D1,D2,xxx.L, CAS2.L D0:D1,D2:D2,(A0):(A0)
+    std::vector<std::vector<u16>> programs = {
+
+        { 0x4AD0 }, { 0x4AF0, 0x1170, 0x0000, 0x0000 },
+        { 0x0ED0, 0x0081 }, { 0x0EF9, 0x0081, 0x0000, 0x5000 }, { 0x0EFC, 0x8080, 0x8081 }
+    };
+
+    SUBCASE("Write protection") {
+
+        // A program may run in write-protected memory
+        for (auto &words : programs) {
+
+            CAPTURE(words[0]);
+            TestCPU cpu(CPUModel::M68030);
+            setupShortTables(cpu);
+            cpu.write32(tableB + 4 * 1, 0x1000 | 1 | 4);        // Code page (write protected)
+            cpu.mmu.mmu030.atcFlush();
+            runWords(cpu, words);
+
+            CHECK(cpu.reg.pc0 == TestCPU::codeStart + 2 * words.size());
+            CHECK((cpu.read32(tableB + 4 * 5) & 0x10) != 0);    // M (operand)
+        }
+    }
+
+    SUBCASE("Modified bit") {
+
+        // Fetching an instruction does not modify the page
+        for (auto &words : programs) {
+
+            CAPTURE(words[0]);
+            TestCPU cpu(CPUModel::M68030);
+            setupShortTables(cpu);
+            runWords(cpu, words);
+
+            CHECK(cpu.reg.pc0 == TestCPU::codeStart + 2 * words.size());
+            CHECK((cpu.read32(tableB + 4 * 1) & 0x18) == 0x08); // U, but not M
+        }
+    }
+
+    SUBCASE("Transparent translation") {
+
+        // The code page is invalid in the tables. It can only be accessed through TT0,
+        // which matches supervisor program reads in 0x00xxxxxx
+        for (auto &words : programs) {
+
+            CAPTURE(words[0]);
+            TestCPU cpu(CPUModel::M68030);
+            setupShortTables(cpu);
+            cpu.write32(tableB + 4 * 1, 0);
+            cpu.mmu.mmu030.tt0 = 0x8000 | 0x0200 | FC::SUPERVISOR_PROG << 4;
+            runWords(cpu, words);
+
+            CHECK(cpu.reg.pc0 == TestCPU::codeStart + 2 * words.size());
         }
     }
 }

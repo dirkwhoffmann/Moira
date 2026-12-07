@@ -86,7 +86,7 @@ What happens when the handler returns with `RTE` depends on the model:
 
   Moira uses a restart model: The registers are restored to their state at the start of the instruction, and `RTE` executes the instruction again. This covers the common case, in which the handler fixes the cause of the fault (e.g., maps the missing page) and returns.
 
-  On the 68030, a handler can also complete a faulted data cycle itself. If it clears the DF bit in the special status word, the restarted instruction skips the bus cycle: A read takes its value from the data input buffer of the frame, and a write is regarded as done. A read-modify-write instruction (`CAS`, `CAS2`, `TAS`) is marked by the RM bit and skipped as a whole. `RTE` takes this information from the frame, so faults may nest, and a handler may move the frame to another location.
+  On the 68030, a handler can also complete a faulted data cycle itself. If it clears the DF bit in the special status word, the restarted instruction skips the bus cycle: A read takes its value from the data input buffer of the frame, and a write is regarded as done. A read-modify-write instruction (`CAS`, `CAS2`, `TAS`) is marked by the RM bit and skipped as a whole. `RTE` takes this information from the frame, so faults may nest, and a handler may move the frame to another location. In this case, `RTE` executes the restarted instruction right away: an interrupt or a trace exception that is pending is taken after it.
 
   Completing a faulted pipe stage of the 68030 (RB, RC), or an access of the 68020 or the 68040, is not supported. In these cases, the instruction is executed a second time.
 
