@@ -339,7 +339,7 @@ void ExecRunner::runMMUTranslate040(long round)
 
         for (int j = 0; j < ADDRESSES; j++) {
 
-            // Flush the ATCs regularly (UAE's ATC is 4-way set associative)
+            // Flush the ATCs regularly (UAE advances its replacement counter differently)
             if (j % 8 == 0) { flushATC040UAE(); mmu.atcFlush(); }
 
             u32 addr = u32(portableRand()) << (portableRand() % 17);

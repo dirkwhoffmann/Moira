@@ -1480,6 +1480,79 @@ TEST_CASE("MMU040")
  * the 68040), and the access takes a bus error with its logical address
  * (MC68030UM 9.4, MC68040UM 8.2.1 and 8.4.6.2).
  */
+TEST_CASE("MMU040 ATC organization")
+{
+    // The ATCs are four-way set-associative with 16 sets (MC68040UM 3.3)
+    constexpr u8 fc = FC::SUPERVISOR_DATA;
+    constexpr u32 R = MMUSR040_RESIDENT;
+
+    TestCPU cpu(CPUModel::M68040);
+    setupTables040(cpu);
+    auto &mmu = cpu.mmu.mmu040;
+    auto line = [&](const Atc040Entry *e) { return int(e - mmu.datc); };
+
+    SUBCASE("The set is selected by the bits above the page offset") {
+
+        CHECK(line(&mmu.atcInsert(0x00003000, fc, 0x3000, R)) / 4 == 3);
+        CHECK(line(&mmu.atcInsert(0x7654F000, fc, 0x4000, R)) / 4 == 15);
+
+        mmu.setTC(TC40_E | TC40_P);
+        CHECK(line(&mmu.atcInsert(0x00006000, fc, 0x6000, R)) / 4 == 3);
+    }
+
+    SUBCASE("Each ATC access advances the replacement counter") {
+
+        mmu.atcInsert(0x00042000, fc, 0x2000, R | MMUSR040_MODIFIED);
+        u8 before = mmu.dcounter;
+        CHECK(mmu.translate(0x00042000, fc, false) == 0x2000);
+        CHECK(mmu.translate(0x00042004, fc, true) == 0x2004);
+        CHECK(mmu.dcounter == ((before + 2) & 3));
+        CHECK(mmu.icounter == 0);
+
+        // Transparent translation and PEEK do not access the ATC
+        mmu.setDTT0(0x00FFC000);
+        CHECK(mmu.translate(0x00042000, fc, false) == 0x00042000);
+        CHECK(mmu.peek(0x00042000, fc) == 0x00042000);
+        CHECK(mmu.dcounter == ((before + 2) & 3));
+    }
+
+    SUBCASE("Invalid entries are replaced first, then the counter decides") {
+
+        // Five pages in set 2
+        u32 pages[] = { 0x02000, 0x12000, 0x22000, 0x32000, 0x42000 };
+
+        for (int i = 0; i < 4; i++) CHECK(line(&mmu.atcInsert(pages[i], fc, pages[i], R)) == 8 + i);
+
+        mmu.dcounter = 2;
+        CHECK(line(&mmu.atcInsert(pages[4], fc, pages[4], R)) == 8 + 2);
+        CHECK(mmu.atcFind(pages[2], fc) == nullptr);
+        CHECK(mmu.atcFind(pages[4], fc) != nullptr);
+
+        // Flushing a page frees its entry, which is taken next
+        mmu.atcFlushPage(pages[1], true, true);
+        mmu.dcounter = 0;
+        CHECK(line(&mmu.atcInsert(pages[2], fc, pages[2], R)) == 8 + 1);
+    }
+
+    SUBCASE("The first write to a page overwrites the entry of the read") {
+
+        cpu.reg.a[0] = 0x2004;
+        cpu.run({ 0x2010 });                        // MOVE.L (A0),D0
+        auto *e = mmu.atcFind(0x2004, fc);
+        REQUIRE(e != nullptr);
+        CHECK(!(e->status & MMUSR040_MODIFIED));
+
+        // Occupy the other ways of set 2, so that a new entry would go elsewhere
+        for (u32 page : { 0x12000, 0x22000, 0x32000 }) mmu.atcInsert(page, fc, page, R);
+
+        cpu.reg.a[0] = 0x2008;
+        cpu.run({ 0x2081 });                        // MOVE.L D1,(A0)
+        CHECK(mmu.atcFind(0x2008, fc) == e);
+        CHECK((e->status & MMUSR040_MODIFIED) != 0);
+        for (u32 page : { 0x12000, 0x22000, 0x32000 }) CHECK(mmu.atcFind(page, fc) != nullptr);
+    }
+}
+
 TEST_CASE("Bus errors during a table search")
 {
     SUBCASE("68030 read") {
