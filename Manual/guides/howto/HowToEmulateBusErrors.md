@@ -88,7 +88,9 @@ What happens when the handler returns with `RTE` depends on the model:
 
   On the 68030, a handler can also complete a faulted data cycle itself. If it clears the DF bit in the special status word, the restarted instruction skips the bus cycle: A read takes its value from the data input buffer of the frame, and a write is regarded as done. A read-modify-write instruction (`CAS`, `CAS2`, `TAS`) is marked by the RM bit and skipped as a whole. `RTE` takes this information from the frame, so faults may nest, and a handler may move the frame to another location. In this case, `RTE` executes the restarted instruction right away: an interrupt or a trace exception that is pending is taken after it.
 
-  Completing a faulted pipe stage of the 68030 (RB, RC), or an access of the 68020 or the 68040, is not supported. In these cases, the instruction is executed a second time.
+  On the 68040, a write that the MMU rejects does not abort the instruction. The write is kept in a write-back buffer, the instruction ends, and the access error is taken at the instruction boundary. The frame stacks the address of the next instruction, and the handler has to complete the write-back itself (WB3, and WB2 if two writes of the instruction have faulted). `RTE` does not execute the instruction again. Read faults, a third faulted write of the same instruction, and bus errors signaled by the host use the restart model.
+
+  Completing a faulted pipe stage of the 68030 (RB, RC), or an access of the 68020, is not supported. In these cases, the instruction is executed a second time.
 
 ## Double Bus Faults
 

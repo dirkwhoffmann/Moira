@@ -1240,7 +1240,7 @@ TEST_CASE("MMU040")
         setupTables040(cpu);
         cpu.reg.a[0] = 0x4000;
         cpu.reg.d[1] = 0x22222222;
-        cpu.run({ 0x20C1 });                        // MOVE.L D1,(A0)+
+        cpu.run({ 0x20C1 }, 2);                     // MOVE.L D1,(A0)+, access error
 
         u32 sp = cpu.reg.sp;
         CHECK(sp == TestCPU::stackStart - 60);
@@ -1612,7 +1612,7 @@ TEST_CASE("Bus errors during a table search")
         cpu.berrAddr = pageTable + 4 * 2;
         cpu.reg.a[0] = 0x2008;
         cpu.reg.d[1] = 0x22222222;
-        cpu.run({ 0x2081 });                        // MOVE.L D1,(A0)
+        cpu.run({ 0x2081 }, 2);                     // MOVE.L D1,(A0), access error
 
         u32 sp = cpu.reg.sp;
         CHECK(cpu.read16(sp + 0x0C) == (SSW040::ATC | SSW040::SIZ_L | FC::SUPERVISOR_DATA));
@@ -1667,7 +1667,7 @@ TEST_CASE("Bus errors during a table search")
         cpu040w.berrWrite = true;
         cpu040w.reg.a[0] = 0x2008;
         cpu040w.reg.d[1] = 0x22222222;
-        cpu040w.run({ 0x2081 });                    // MOVE.L D1,(A0)
+        cpu040w.run({ 0x2081 }, 2);                 // MOVE.L D1,(A0), access error
 
         sp = cpu040w.reg.sp;
         CHECK(cpu040w.reg.pc0 == 0x1800);
@@ -1950,6 +1950,343 @@ TEST_CASE("Host bus errors stack the logical address (68040)")
         cpu.run({ 0x2010 });                        // MOVE.L (A0),D0, the second word fails
 
         CHECK(cpu.read32(cpu.reg.sp + 0x14) == 0x2100);
+    }
+}
+
+/* The 68040 does not abort an instruction if the MMU rejects one of its
+ * writes. The instruction ends, and the access error frame holds the address
+ * of the next instruction and the "pending write-backs that the access error
+ * exception handler must complete" (MC68040UM 8.4.6). A handler that
+ * completes the write-back and returns must not see the instruction a second
+ * time. A read fault restarts the instruction as before.
+ *
+ * The handler used here completes write-back 3 (and write-back 2 before, if
+ * requested) and returns.
+ */
+static void installWriteBackHandler(TestCPU &cpu, bool wb2 = false)
+{
+    u32 addr = 0x1800;
+
+    if (wb2) {
+        for (u16 w : { 0x226F, 0x0020,              // MOVEA.L $20(A7),A1  (WB2A)
+                       0x22AF, 0x0024 }) {          // MOVE.L  $24(A7),(A1) (WB2D)
+            cpu.write16(addr, w); addr += 2;
+        }
+    }
+    for (u16 w : { 0x226F, 0x0018,                  // MOVEA.L $18(A7),A1  (WB3A)
+                   0x22AF, 0x001C,                  // MOVE.L  $1C(A7),(A1) (WB3D)
+                   0x4E73 }) {                      // RTE
+        cpu.write16(addr, w); addr += 2;
+    }
+}
+
+// Removes the write protection of logical page 0x4000
+static void unprotect040(TestCPU &cpu)
+{
+    cpu.write32(pageTable + 4 * 4, 0x6000 | 1);
+    cpu.mmu.mmu040.atcFlush();
+}
+
+TEST_CASE("A faulted write does not restart the instruction (68040)")
+{
+    SUBCASE("Read-modify-write operand") {
+
+        TestCPU cpu(CPUModel::M68040);
+        setupTables040(cpu);
+        installWriteBackHandler(cpu);
+        cpu.write32(0x6004, 0x00000550);
+        cpu.reg.a[0] = 0x4000;
+        cpu.reg.d[1] = 0xC0000000;
+        cpu.run({ 0xD3A8, 0x0004 });                // ADD.L D1,4(A0)
+
+        // The instruction has ended, the write is pending
+        CHECK(cpu.reg.pc0 == TestCPU::codeStart + 4);
+        CHECK(cpu.reg.sp == TestCPU::stackStart);
+        CHECK(cpu.reg.sr.n);
+        CHECK(cpu.read32(0x6004) == 0x00000550);
+
+        // The access error is taken at the instruction boundary
+        cpu.execute();
+        u32 sp = cpu.reg.sp;
+        CHECK(cpu.reg.pc0 == 0x1800);
+        CHECK(sp == TestCPU::stackStart - 60);
+        CHECK((cpu.read16(sp) & 0x08) == 0x08);                         // N flag of the result
+        CHECK(cpu.read32(sp + 2) == TestCPU::codeStart + 4);            // Next instruction
+        CHECK(cpu.read16(sp + 6) == (0x7000 | 2 * 4));
+        CHECK(cpu.read16(sp + 0x0C) == (SSW040::ATC | SSW040::SIZ_L | FC::SUPERVISOR_DATA));
+        CHECK(cpu.read16(sp + 0x0E) == (0x80 | FC::SUPERVISOR_DATA));   // WB3S
+        CHECK(cpu.read16(sp + 0x10) == 0);                              // WB2S
+        CHECK(cpu.read16(sp + 0x12) == 0);                              // WB1S
+        CHECK(cpu.read32(sp + 0x14) == 0x4004);                         // Fault address
+        CHECK(cpu.read32(sp + 0x18) == 0x4004);                         // WB3A
+        CHECK(cpu.read32(sp + 0x1C) == 0xC0000550);                     // WB3D
+
+        // The handler completes the write-back and returns
+        unprotect040(cpu);
+        for (int i = 0; i < 3; i++) cpu.execute();
+        CHECK(cpu.reg.pc0 == TestCPU::codeStart + 4);
+        CHECK(cpu.reg.sp == TestCPU::stackStart);
+        CHECK(cpu.read32(0x6004) == 0xC0000550);
+
+        // The instruction is not executed again
+        cpu.execute();                              // NOP
+        CHECK(cpu.reg.pc0 == TestCPU::codeStart + 6);
+        CHECK(cpu.read32(0x6004) == 0xC0000550);
+    }
+
+    SUBCASE("Postincrement") {
+
+        TestCPU cpu(CPUModel::M68040);
+        setupTables040(cpu);
+        cpu.reg.a[0] = 0x4000;
+        cpu.reg.d[1] = 0x22222222;
+        cpu.run({ 0x20C1 }, 2);                     // MOVE.L D1,(A0)+, access error
+
+        CHECK(cpu.read32(cpu.reg.sp + 2) == TestCPU::codeStart + 2);
+        CHECK(cpu.reg.a[0] == 0x4004);              // A0 is not rolled back
+        CHECK(cpu.read32(0x6000) == 0);
+    }
+
+    SUBCASE("A read fault restarts the instruction") {
+
+        TestCPU cpu(CPUModel::M68040);
+        setupTables040(cpu);
+        cpu.write16(0x1800, 0x4E73);                // RTE
+        cpu.write32(0x8004, 0x00000550);
+        cpu.reg.a[0] = 0x3000;
+        cpu.reg.d[1] = 0xC0000000;
+        cpu.run({ 0xD3A8, 0x0004 });                // ADD.L D1,4(A0)
+
+        u32 sp = cpu.reg.sp;
+        CHECK(cpu.reg.pc0 == 0x1800);
+        CHECK(cpu.read32(sp + 2) == TestCPU::codeStart);
+        CHECK(cpu.read16(sp + 0x0E) == 0);          // No write-back
+
+        cpu.write32(pageTable + 4 * 3, 0x8000 | 1);
+        cpu.mmu.mmu040.atcFlush();
+        cpu.execute();                              // RTE
+        cpu.execute();                              // ADD.L D1,4(A0)
+        CHECK(cpu.reg.pc0 == TestCPU::codeStart + 4);
+        CHECK(cpu.read32(0x8004) == 0xC0000550);
+    }
+
+    SUBCASE("Two faulted writes") {
+
+        // The first write is in write-back 2, the second one in write-back 3
+        TestCPU cpu(CPUModel::M68040);
+        setupTables040(cpu);
+        installWriteBackHandler(cpu, true);
+        cpu.reg.a[0] = 0x4000;
+        cpu.reg.d[0] = 0x11111111;
+        cpu.reg.d[1] = 0x22222222;
+        cpu.run({ 0x48D0, 0x0003 }, 2);             // MOVEM.L D0-D1,(A0), access error
+
+        u32 sp = cpu.reg.sp;
+        CHECK(cpu.reg.pc0 == 0x1800);
+        CHECK(cpu.read32(sp + 2) == TestCPU::codeStart + 4);
+        CHECK(cpu.read16(sp + 0x0C) == (SSW040::ATC | SSW040::SIZ_L | FC::SUPERVISOR_DATA));
+        CHECK(cpu.read16(sp + 0x0E) == (0x80 | FC::SUPERVISOR_DATA));   // WB3S
+        CHECK(cpu.read16(sp + 0x10) == (0x80 | FC::SUPERVISOR_DATA));   // WB2S
+        CHECK(cpu.read32(sp + 0x14) == 0x4000);                         // Fault address
+        CHECK(cpu.read32(sp + 0x18) == 0x4004);                         // WB3A
+        CHECK(cpu.read32(sp + 0x1C) == 0x22222222);                     // WB3D
+        CHECK(cpu.read32(sp + 0x20) == 0x4000);                         // WB2A
+        CHECK(cpu.read32(sp + 0x24) == 0x11111111);                     // WB2D
+
+        unprotect040(cpu);
+        for (int i = 0; i < 5; i++) cpu.execute();
+        CHECK(cpu.reg.pc0 == TestCPU::codeStart + 4);
+        CHECK(cpu.read32(0x6000) == 0x11111111);
+        CHECK(cpu.read32(0x6004) == 0x22222222);
+    }
+
+    SUBCASE("Three faulted writes") {
+
+        // Only two writes can be kept. The third one aborts the instruction,
+        // which is restarted when the handler returns.
+        TestCPU cpu(CPUModel::M68040);
+        setupTables040(cpu);
+        installWriteBackHandler(cpu);
+        cpu.reg.a[0] = 0x4000;
+        cpu.reg.d[0] = 0x11111111;
+        cpu.reg.d[1] = 0x22222222;
+        cpu.reg.d[2] = 0x33333333;
+        cpu.run({ 0x48D0, 0x0007 });                // MOVEM.L D0-D2,(A0)
+
+        u32 sp = cpu.reg.sp;
+        CHECK(cpu.reg.pc0 == 0x1800);
+        CHECK(sp == TestCPU::stackStart - 60);
+        CHECK(cpu.read32(sp + 2) == TestCPU::codeStart);
+        CHECK(cpu.read16(sp + 0x0E) == (0x80 | FC::SUPERVISOR_DATA));   // WB3S
+        CHECK(cpu.read16(sp + 0x10) == 0);                              // WB2S
+        CHECK(cpu.read32(sp + 0x14) == 0x4008);                         // Fault address
+        CHECK(cpu.read32(sp + 0x18) == 0x4008);                         // WB3A
+        CHECK(cpu.read32(sp + 0x1C) == 0x33333333);                     // WB3D
+
+        unprotect040(cpu);
+        for (int i = 0; i < 4; i++) cpu.execute();  // Handler, MOVEM.L D0-D2,(A0)
+        CHECK(cpu.reg.pc0 == TestCPU::codeStart + 4);
+        CHECK(cpu.reg.sp == TestCPU::stackStart);
+        CHECK(cpu.read32(0x6000) == 0x11111111);
+        CHECK(cpu.read32(0x6004) == 0x22222222);
+        CHECK(cpu.read32(0x6008) == 0x33333333);
+
+        // No access error is left behind
+        cpu.execute();                              // NOP
+        CHECK(cpu.reg.pc0 == TestCPU::codeStart + 6);
+    }
+
+    SUBCASE("An aborted instruction leaves no write-back behind") {
+
+        // The instruction is the last one of logical page 0x2000. Its write
+        // faults, and so does the prefetch from the invalid page 0x3000,
+        // which aborts the instruction.
+        TestCPU cpu(CPUModel::M68040);
+        setupTables040(cpu);
+        cpu.write16(0x1800, 0x4E73);                // RTE
+        cpu.write16(0x5FFC, 0x2081);                // MOVE.L D1,(A0)
+        cpu.write16(0x5FFE, 0x4E71);                // NOP
+        cpu.write32(0x8000, 0x4E714E71);
+        cpu.reg.a[0] = 0x4000;
+        cpu.reg.d[1] = 0x22222222;
+        cpu.jump(0x2FFC);
+        cpu.execute();
+
+        u32 sp = cpu.reg.sp;
+        CHECK(cpu.reg.pc0 == 0x1800);
+        CHECK(cpu.read32(sp + 2) == 0x2FFC);
+        CHECK(cpu.read16(sp + 0x0C) == (SSW040::ATC | SSW040::RW | SSW040::SIZ_W | FC::SUPERVISOR_PROG));
+        CHECK(cpu.read16(sp + 0x0E) == 0);          // No write-back
+        CHECK(cpu.read32(sp + 0x14) == 0x3000);     // Fault address
+
+        // The handler maps the page. The restarted instruction ends, and its
+        // write faults again.
+        cpu.write32(pageTable + 4 * 3, 0x8000 | 1);
+        cpu.mmu.mmu040.atcFlush();
+        cpu.execute();                              // RTE
+        CHECK(cpu.reg.sp == TestCPU::stackStart);
+        cpu.execute();                              // MOVE.L D1,(A0)
+        CHECK(cpu.reg.pc0 == 0x2FFE);
+        cpu.execute();                              // Access error
+
+        sp = cpu.reg.sp;
+        CHECK(sp == TestCPU::stackStart - 60);
+        CHECK(cpu.read32(sp + 2) == 0x2FFE);
+        CHECK(cpu.read16(sp + 0x0E) == (0x80 | FC::SUPERVISOR_DATA));
+        CHECK(cpu.read32(sp + 0x18) == 0x4000);     // WB3A
+    }
+
+    SUBCASE("Pending trace exception") {
+
+        // The access error is taken first and marked by CT. The trace
+        // exception follows when the handler returns (MC68040UM 8.4.6.2).
+        TestCPU cpu(CPUModel::M68040);
+        setupTables040(cpu);
+        installWriteBackHandler(cpu);
+        cpu.write32(9 * 4, 0x1900);                 // Trace vector
+        cpu.reg.a[0] = 0x4000;
+        cpu.reg.d[1] = 0x22222222;
+        cpu.setSR(cpu.getSR() | 0x8000);
+        cpu.run({ 0x2081 }, 2);                     // MOVE.L D1,(A0), access error
+
+        u32 sp = cpu.reg.sp;
+        CHECK(cpu.reg.pc0 == 0x1800);
+        CHECK(sp == TestCPU::stackStart - 60);
+        CHECK((cpu.read16(sp) & 0x8000) == 0x8000);
+        CHECK(cpu.read32(sp + 2) == TestCPU::codeStart + 2);
+        CHECK(cpu.read16(sp + 0x0C) == (SSW040::CT | SSW040::ATC | SSW040::SIZ_L | FC::SUPERVISOR_DATA));
+
+        unprotect040(cpu);
+        for (int i = 0; i < 3; i++) cpu.execute();
+        CHECK(cpu.reg.pc0 == TestCPU::codeStart + 2);
+        CHECK(cpu.read32(0x6000) == 0x22222222);
+
+        cpu.execute();                              // Trace exception
+        sp = cpu.reg.sp;
+        CHECK(cpu.reg.pc0 == 0x1900);
+        CHECK(cpu.read16(sp + 6) == (0x2000 | 9 * 4));
+        CHECK(cpu.read32(sp + 2) == TestCPU::codeStart + 2);
+    }
+
+    SUBCASE("Pending interrupt") {
+
+        // The access error is taken in front of the interrupt
+        TestCPU cpu(CPUModel::M68040);
+        setupTables040(cpu);
+        cpu.write32((24 + 4) * 4, 0x1900);          // Level 4 autovector
+        cpu.reg.a[0] = 0x4000;
+        cpu.reg.sr.ipl = 0;
+        cpu.run({ 0x2081 });                        // MOVE.L D1,(A0)
+
+        // An interrupt has been recognized during the instruction
+        cpu.setIPL(4);
+        cpu.reg.ipl = 4;
+
+        cpu.execute();                              // Access error
+        CHECK(cpu.reg.pc0 == 0x1800);
+        CHECK(cpu.read16(cpu.reg.sp + 6) == (0x7000 | 2 * 4));
+
+        cpu.execute();                              // Interrupt
+        CHECK(cpu.reg.pc0 == 0x1900);
+        CHECK(cpu.read32(cpu.reg.sp + 2) == 0x1800);
+    }
+
+    SUBCASE("A fault while the frame is stacked halts the CPU") {
+
+        // The supervisor stack is located in the write protected page
+        TestCPU cpu(CPUModel::M68040);
+        setupTables040(cpu);
+        cpu.reg.sp = 0x4100;
+        cpu.reg.a[0] = 0x4000;
+        cpu.run({ 0x2081 });                        // MOVE.L D1,(A0)
+        CHECK(!cpu.isHalted());
+        cpu.execute();
+        CHECK(cpu.isHalted());
+
+        TestCPU cpu2(CPUModel::M68040);
+        setupTables040(cpu2);
+        cpu2.reg.sp = 0x4100;
+        cpu2.reg.a[0] = 0x3000;
+        cpu2.run({ 0x2010 });                       // MOVE.L (A0),D0
+        CHECK(cpu2.isHalted());
+    }
+
+    SUBCASE("A bus error of the host aborts the instruction") {
+
+        TestCPU cpu(CPUModel::M68040);
+        setupTables040(cpu);
+        cpu.faultAddr = 0x5100;                     // Logical 0x2100
+        cpu.reg.a[0] = 0x2100;
+        cpu.reg.d[1] = 0x1234;
+        cpu.run({ 0x30C1 });                        // MOVE.W D1,(A0)+
+
+        CHECK(cpu.reg.pc0 == 0x1800);
+        CHECK(cpu.read32(cpu.reg.sp + 2) == TestCPU::codeStart);
+        CHECK(cpu.reg.a[0] == 0x2100);
+    }
+
+    SUBCASE("A pending write-back is part of a snapshot") {
+
+        TestCPU cpu(CPUModel::M68040);
+        setupTables040(cpu);
+        cpu.reg.a[0] = 0x4000;
+        cpu.reg.d[1] = 0x22222222;
+        cpu.run({ 0x2081 });                        // MOVE.L D1,(A0)
+
+        ByteWriter writer;
+        cpu.serialize(writer);
+
+        TestCPU cpu2(CPUModel::M68040);
+        cpu2.ram = cpu.ram;
+        ByteReader reader(writer.data());
+        cpu2.serialize(reader);
+
+        cpu2.execute();                             // Access error
+        u32 sp = cpu2.reg.sp;
+        CHECK(cpu2.reg.pc0 == 0x1800);
+        CHECK(cpu2.read32(sp + 2) == TestCPU::codeStart + 2);
+        CHECK(cpu2.read32(sp + 0x18) == 0x4000);    // WB3A
+        CHECK(cpu2.read32(sp + 0x1C) == 0x22222222);// WB3D
     }
 }
 
