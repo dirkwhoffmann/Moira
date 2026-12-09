@@ -84,6 +84,9 @@ public:
 
 public:
 
+    /// Returns the page size mask of the present MMU
+    u32 pageMask() const;
+
     /// Translates a logical address to a physical address. If 'ci' is provided,
     /// it is set if the access must bypass the on-chip caches.
     std::optional<u32> translate(u32 addr, u8 fc, bool write, bool *ci = nullptr, bool rmw = false);
@@ -102,6 +105,17 @@ MMU::isEnabled() const
         case MMUModel::M68030: return mmu030.isEnabled();
         case MMUModel::M68040: return mmu040.isEnabled();
         default:               return false;
+    }
+}
+
+inline u32
+MMU::pageMask() const
+{
+    switch (model) {
+
+        case MMUModel::M68030: return mmu030.pageMask();
+        case MMUModel::M68040: return mmu040.pageMask();
+        default:               return 0xFFFFFFFF;
     }
 }
 

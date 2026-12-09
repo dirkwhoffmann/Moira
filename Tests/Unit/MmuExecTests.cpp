@@ -2431,6 +2431,266 @@ TEST_CASE("An expired DBcc refills from the instruction cache")
     }
 }
 
+/* A misaligned operand may start in one page and end in the next one. The two
+ * pages are translated independently, as they may be mapped anywhere. In the
+ * tables used here, logical 0x1000 is mapped to 0x1000 and logical 0x2000 to
+ * 0x5000, so an operand at 0x1FFE continues at physical 0x5000.
+ */
+static void fillPages(TestCPU &cpu)
+{
+    cpu.write32(0x1FFC, 0x11223344);                // End of logical page 0x1000
+    cpu.write32(0x2000, 0xAABBCCDD);                // Physical neighbor (logical 0x2000 is elsewhere)
+    cpu.write32(0x5000, 0x55667788);                // Start of logical page 0x2000
+}
+
+TEST_CASE("A misaligned operand that crosses a page is translated page by page (68040)")
+{
+    SUBCASE("Read") {
+
+        TestCPU cpu(CPUModel::M68040);
+        setupTables040(cpu);
+        fillPages(cpu);
+
+        cpu.reg.a[0] = 0x1FFD;
+        cpu.run({ 0x2010 });                        // MOVE.L (A0),D0
+        CHECK(cpu.reg.d[0] == 0x22334455);
+        cpu.reg.a[0] = 0x1FFE;
+        cpu.run({ 0x2010 });
+        CHECK(cpu.reg.d[0] == 0x33445566);
+        cpu.reg.a[0] = 0x1FFF;
+        cpu.run({ 0x2010 });
+        CHECK(cpu.reg.d[0] == 0x44556677);
+        cpu.reg.a[0] = 0x1FFF;
+        cpu.run({ 0x3010 });                        // MOVE.W (A0),D0
+        CHECK((cpu.reg.d[0] & 0xFFFF) == 0x4455);
+
+        // An operand that ends at the boundary is not affected
+        cpu.reg.a[0] = 0x1FFC;
+        cpu.run({ 0x2010 });
+        CHECK(cpu.reg.d[0] == 0x11223344);
+    }
+
+    SUBCASE("Write") {
+
+        for (u32 addr : { 0x1FFD, 0x1FFE, 0x1FFF }) {
+
+            TestCPU cpu(CPUModel::M68040);
+            setupTables040(cpu);
+            fillPages(cpu);
+
+            cpu.reg.a[0] = addr;
+            cpu.reg.d[1] = 0xDEADBEEF;
+            cpu.run({ 0x2081 });                    // MOVE.L D1,(A0)
+
+            u32 n = 0x2000 - addr;
+            u32 lo = (0x11223344 & ~(0xFFFFFFFF >> 8 * (4 - n))) | (0xDEADBEEF >> 8 * (4 - n));
+            u32 hi = (0x55667788 & (0xFFFFFFFF >> 8 * (4 - n))) | (0xDEADBEEF << 8 * n);
+            CHECK(cpu.read32(0x1FFC) == lo);
+            CHECK(cpu.read32(0x5000) == hi);
+            CHECK(cpu.read32(0x2000) == 0xAABBCCDD);
+        }
+
+        TestCPU cpu(CPUModel::M68040);
+        setupTables040(cpu);
+        fillPages(cpu);
+
+        cpu.reg.a[0] = 0x1FFF;
+        cpu.reg.d[1] = 0xBEEF;
+        cpu.run({ 0x3081 });                        // MOVE.W D1,(A0)
+        CHECK(cpu.read32(0x1FFC) == 0x112233BE);
+        CHECK(cpu.read32(0x5000) == 0xEF667788);
+        CHECK(cpu.read32(0x2000) == 0xAABBCCDD);
+    }
+
+    SUBCASE("8K pages") {
+
+        // Logical 0x2000 - 0x3FFF is mapped to 0x6000, logical 0x4000 to 0xA000
+        TestCPU cpu(CPUModel::M68040);
+        setupTables040(cpu, true);
+        cpu.write32(0x6FFC, 0x01020304);
+        cpu.write32(0x7000, 0x05060708);
+        cpu.write32(0x7FFC, 0x11223344);
+        cpu.write32(0x8000, 0xAABBCCDD);
+        cpu.write32(0xA000, 0x55667788);
+
+        // No page boundary at 0x3000
+        cpu.reg.a[0] = 0x2FFE;
+        cpu.run({ 0x2010 });                        // MOVE.L (A0),D0
+        CHECK(cpu.reg.d[0] == 0x03040506);
+
+        cpu.reg.a[0] = 0x3FFE;
+        cpu.run({ 0x2010 });
+        CHECK(cpu.reg.d[0] == 0x33445566);
+    }
+
+    /* "MA is set if an ATC fault occurs for second-page access that spans two
+     * pages in memory", and the fault address "contains the address of the
+     * first byte of the transfer, regardless of which of the two or three bus
+     * transfers for the misaligned access was faulted" (MC68040UM 8.4.6.2,
+     * 8.4.6.4).
+     */
+    SUBCASE("Read fault in the second page") {
+
+        TestCPU cpu(CPUModel::M68040);
+        setupTables040(cpu);
+        cpu.reg.a[0] = 0x2FFE;                      // Logical 0x3000 is invalid
+        cpu.run({ 0x2010 });                        // MOVE.L (A0),D0
+
+        u32 sp = cpu.reg.sp;
+        CHECK(sp == TestCPU::stackStart - 60);
+        CHECK(cpu.read16(sp + 0x0C) == (SSW040::MA | SSW040::ATC | SSW040::RW | SSW040::SIZ_L | FC::SUPERVISOR_DATA));
+        CHECK(cpu.read32(sp + 0x14) == 0x2FFE);     // Fault address
+    }
+
+    SUBCASE("Write fault in the second page") {
+
+        TestCPU cpu(CPUModel::M68040);
+        setupTables040(cpu);
+        cpu.write32(0x5FFC, 0x11223344);
+        cpu.write16(0x1800, 0x4E71);                // NOP
+        cpu.reg.a[0] = 0x2FFF;
+        cpu.reg.d[1] = 0xDEADBEEF;
+        cpu.run({ 0x2081 }, 2);                     // MOVE.L D1,(A0), and one more step
+
+        // The frame is examined inside the handler, whether the access error
+        // has been taken during the instruction or at its end
+        u32 sp = cpu.reg.sp;
+        CHECK(sp == TestCPU::stackStart - 60);
+        CHECK(cpu.read16(sp + 0x0C) == (SSW040::MA | SSW040::ATC | SSW040::SIZ_L | FC::SUPERVISOR_DATA));
+        CHECK(cpu.read32(sp + 0x14) == 0x2FFF);     // Fault address
+        CHECK(cpu.read32(sp + 0x18) == 0x2FFF);     // WB3A
+        CHECK(cpu.read32(sp + 0x1C) == 0xDEADBEEF); // WB3D
+
+        // Nothing has been written to the first page
+        CHECK(cpu.read32(0x5FFC) == 0x11223344);
+    }
+
+    SUBCASE("Fault in the first page") {
+
+        TestCPU cpu(CPUModel::M68040);
+        setupTables040(cpu);
+        cpu.reg.a[0] = 0x3FFE;                      // Logical 0x3000 is invalid, 0x4000 is valid
+        cpu.run({ 0x2010 });                        // MOVE.L (A0),D0
+
+        u32 sp = cpu.reg.sp;
+        CHECK(cpu.read16(sp + 0x0C) == (SSW040::ATC | SSW040::RW | SSW040::SIZ_L | FC::SUPERVISOR_DATA));
+        CHECK(cpu.read32(sp + 0x14) == 0x3FFE);
+    }
+
+    SUBCASE("The second page is faulted in") {
+
+        // The handler maps the page and returns. The instruction is restarted.
+        TestCPU cpu(CPUModel::M68040);
+        setupTables040(cpu);
+        cpu.write32(0x5FFC, 0x11223344);
+        cpu.write32(0x8000, 0x55667788);
+        cpu.write16(0x1800, 0x4E73);                // RTE
+        cpu.reg.a[0] = 0x2FFE;
+        cpu.run({ 0x2010 });                        // MOVE.L (A0),D0
+        CHECK(cpu.reg.pc0 == 0x1800);
+
+        cpu.write32(pageTable + 4 * 3, 0x8000 | 1);
+        cpu.mmu.mmu040.atcFlush();
+        cpu.execute();                              // RTE
+        cpu.execute();                              // MOVE.L (A0),D0
+        CHECK(cpu.reg.d[0] == 0x33445566);
+    }
+}
+
+TEST_CASE("A misaligned operand that crosses a page is translated page by page (68030)")
+{
+    SUBCASE("Read") {
+
+        TestCPU cpu;
+        setupShortTables(cpu);
+        fillPages(cpu);
+
+        cpu.reg.a[0] = 0x1FFD;
+        cpu.run({ 0x2010 });                        // MOVE.L (A0),D0
+        CHECK(cpu.reg.d[0] == 0x22334455);
+        cpu.reg.a[0] = 0x1FFE;
+        cpu.run({ 0x2010 });
+        CHECK(cpu.reg.d[0] == 0x33445566);
+        cpu.reg.a[0] = 0x1FFF;
+        cpu.run({ 0x2010 });
+        CHECK(cpu.reg.d[0] == 0x44556677);
+        cpu.reg.a[0] = 0x1FFF;
+        cpu.run({ 0x3010 });                        // MOVE.W (A0),D0
+        CHECK((cpu.reg.d[0] & 0xFFFF) == 0x4455);
+    }
+
+    SUBCASE("Read with the data cache") {
+
+        TestCPU cpu;
+        setupShortTables(cpu);
+        fillPages(cpu);
+        cpu.setCACR(CACR::ED);
+
+        cpu.reg.a[0] = 0x1FFE;
+        cpu.run({ 0x2010, 0x2010 }, 2);             // MOVE.L (A0),D0 (twice)
+        CHECK(cpu.reg.d[0] == 0x33445566);
+    }
+
+    SUBCASE("Write") {
+
+        for (bool cache : { false, true }) {
+
+            TestCPU cpu;
+            setupShortTables(cpu);
+            fillPages(cpu);
+            if (cache) cpu.setCACR(CACR::ED);
+
+            cpu.reg.a[0] = 0x1FFF;
+            cpu.reg.d[1] = 0xDEADBEEF;
+            cpu.run({ 0x2081, 0x2010 }, 2);         // MOVE.L D1,(A0), MOVE.L (A0),D0
+            CHECK(cpu.read32(0x1FFC) == 0x112233DE);
+            CHECK(cpu.read32(0x5000) == 0xADBEEF88);
+            CHECK(cpu.read32(0x2000) == 0xAABBCCDD);
+            CHECK(cpu.reg.d[0] == 0xDEADBEEF);
+        }
+    }
+
+    // The 68030 reports the address of the bus cycle that has faulted. A
+    // handler that maps the page and reruns the cycle needs this address.
+    SUBCASE("Read fault in the second page") {
+
+        TestCPU cpu;
+        setupShortTables(cpu);
+        cpu.reg.a[0] = 0x2FFE;                      // Logical 0x3000 is invalid
+        cpu.run({ 0x2010 });                        // MOVE.L (A0),D0
+
+        u32 sp = cpu.reg.sp;
+        CHECK(cpu.read16(sp + 6) == (0xB000 | 2 * 4));
+        CHECK(cpu.read16(sp + 0x0A) == (SSW030::DF | SSW030::RW | SSW030::SIZ_L | FC::SUPERVISOR_DATA));
+        CHECK(cpu.read32(sp + 0x10) == 0x3000);     // Fault address
+    }
+
+    SUBCASE("Write fault in the second page") {
+
+        TestCPU cpu;
+        setupShortTables(cpu);
+        cpu.write32(0x5FFC, 0x11223344);
+        cpu.reg.a[0] = 0x2FFF;
+        cpu.reg.d[1] = 0xDEADBEEF;
+        cpu.run({ 0x2081 });                        // MOVE.L D1,(A0)
+
+        u32 sp = cpu.reg.sp;
+        CHECK(cpu.read16(sp + 6) == (0xA000 | 2 * 4));
+        CHECK(cpu.read32(sp + 0x10) == 0x3000);     // Fault address
+        CHECK(cpu.read32(0x5FFC) == 0x11223344);
+    }
+
+    SUBCASE("Fault in the first page") {
+
+        TestCPU cpu;
+        setupShortTables(cpu);
+        cpu.reg.a[0] = 0x3FFE;                      // Logical 0x3000 is invalid, 0x4000 is valid
+        cpu.run({ 0x2010 });                        // MOVE.L (A0),D0
+
+        CHECK(cpu.read32(cpu.reg.sp + 0x10) == 0x3FFE);
+    }
+}
+
 TEST_SUITE_END();
 
 }
