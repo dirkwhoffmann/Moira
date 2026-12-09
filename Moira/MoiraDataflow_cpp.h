@@ -785,6 +785,85 @@ Moira::read(u32 addr)
     }
 }
 
+template <Size S> bool
+Moira::crossesPage(u32 logical) const
+{
+    // The smallest page comprises 256 bytes (68030)
+    if ((logical & 0xFF) + S <= 0x100) return false;
+
+    return ((logical ^ (logical + S - 1)) & ~mmu.pageMask()) != 0;
+}
+
+template <Core C, bool W, Size S> u32
+Moira::translateAcrossPages(u32 logical, u32 &lo, u32 &hi, bool *ci)
+{
+    /* The operand starts in one page and ends in the next one. The two pages
+     * may be mapped anywhere, so each part is translated on its own. Both
+     * translations are carried out before the first bus cycle is started.
+     */
+    u8 fc = getFC();
+
+    // Number of bytes in the first page
+    u32 n = (0 - logical) & 3;
+
+    lo = translate<C, W, S>(logical, fc, ci);
+
+    try {
+
+        bool ci2;
+        hi = translate<C, W, S>(logical + n, fc, &ci2);
+        if (ci) *ci |= ci2;
+
+    } catch (BusError &e) {
+
+        // The 68030 reports the address of the faulted bus cycle. The 68040
+        // reports the address of the first byte and marks the access: "MA is
+        // set if an ATC fault occurs for second-page access that spans two
+        // pages in memory" (MC68040UM 8.4.6.2).
+        if (cpuModel >= CPUModel::M68EC040) {
+            e.stackFrame.addr = logical;
+            e.stackFrame.ssw |= SSW040::MA;
+        }
+        throw;
+    }
+
+    return n;
+}
+
+template <Core C, Size S, Flags F> u32
+Moira::readAcrossPages(u32 logical)
+{
+    u32 lo, hi;
+    u32 n = translateAcrossPages<C, false, S>(logical, lo, hi);
+
+    // Check if a watchpoint has been reached
+    if (flags & State::CHECK_WP) {
+        if (debugger.watchpointMatches(lo, Size(n))) didReachWatchpoint(lo);
+        if (debugger.watchpointMatches(hi, Size(S - n))) didReachWatchpoint(hi);
+    }
+
+    if constexpr (F & POLL) POLL_IPL;
+
+    // The transfer is split into aligned byte and word cycles (MC68040UM 7.3)
+    u32 result = 0;
+
+    for (u32 i = 0; i < S; ) {
+
+        u32 addr = (i < n ? lo + i : hi + i - n) & addrMask<C>();
+        u32 left = (i < n ? n : S) - i;
+
+        if ((addr & 1) || left == 1) {
+            result = result << 8 | read8(addr);
+            i += 1;
+        } else {
+            result = result << 16 | read16(addr);
+            i += 2;
+        }
+    }
+
+    return result;
+}
+
 template <Core C, Size S, Flags F> u32
 Moira::readBus(u32 logical)
 try
@@ -792,6 +871,11 @@ try
     if constexpr (MOIRA_REPORT_BUS_ACCESS) willAccessBus(logical, S, false);
 
     u32 result;
+
+    // A misaligned operand may reside in two pages
+    if constexpr (C == Core::C68020 && S != Byte) {
+        if ((flags & State::MMU) && crossesPage<S>(logical)) return readAcrossPages<C, S, F>(logical);
+    }
 
     // Derive the physical address
     u32 addr = translate<C, false, S>(logical, getFC());
@@ -1003,6 +1087,11 @@ try
 {
     if constexpr (MOIRA_REPORT_BUS_ACCESS) willAccessBus(logical, S, true);
 
+    // A misaligned operand may reside in two pages
+    if constexpr (C == Core::C68020 && S != Byte) {
+        if ((flags & State::MMU) && crossesPage<S>(logical)) { writeAcrossPages<C, S, F>(logical, val, ci); return; }
+    }
+
     // Derive the physical address
     u32 addr = translate<C, true, S>(logical, getFC(), ci);
 
@@ -1064,6 +1153,37 @@ catch (BusError &e)
     // The 68040 keeps a write that the MMU has rejected, and the instruction goes on
     if constexpr (C == Core::C68020) { if (holdWriteBack(e)) return; }
     throw;
+}
+
+
+template <Core C, Size S, Flags F> void
+Moira::writeAcrossPages(u32 logical, u32 val, bool *ci)
+{
+    u32 lo, hi;
+    u32 n = translateAcrossPages<C, true, S>(logical, lo, hi, ci);
+
+    // Check if a watchpoint has been reached
+    if (flags & State::CHECK_WP) {
+        if (debugger.watchpointMatches(lo, Size(n))) didReachWatchpoint(lo);
+        if (debugger.watchpointMatches(hi, Size(S - n))) didReachWatchpoint(hi);
+    }
+
+    if constexpr (F & POLL) POLL_IPL;
+
+    // The transfer is split into aligned byte and word cycles (MC68040UM 7.3)
+    for (u32 i = 0; i < S; ) {
+
+        u32 addr = (i < n ? lo + i : hi + i - n) & addrMask<C>();
+        u32 left = (i < n ? n : S) - i;
+
+        if ((addr & 1) || left == 1) {
+            write8(addr, u8(val >> 8 * (S - i - 1)));
+            i += 1;
+        } else {
+            write16(addr, u16(val >> 8 * (S - i - 2)));
+            i += 2;
+        }
+    }
 }
 
 

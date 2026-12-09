@@ -107,6 +107,9 @@ template <Core C, AddrSpace AS, Size S, Flags F = 0> u32 read(u32 addr);
 // Reads from memory without consulting the data cache
 template <Core C, Size S, Flags F = 0> u32 readBus(u32 logical);
 
+// Reads a misaligned operand that resides in two pages (68030, 68040)
+template <Core C, Size S, Flags F = 0> u32 readAcrossPages(u32 logical);
+
 // Reads data via the data cache (68030)
 template <Core C, Size S, Flags F = 0> u32 readDataCache(u32 addr);
 
@@ -125,6 +128,15 @@ template <Core C, AddrSpace AS, Size S, Flags F = 0> void write(u32 addr, u32 va
 
 // Writes to memory without updating the data cache
 template <Core C, Size S, Flags F = 0> void writeBus(u32 logical, u32 val, bool *ci = nullptr);
+
+// Writes a misaligned operand that resides in two pages (68030, 68040)
+template <Core C, Size S, Flags F = 0> void writeAcrossPages(u32 logical, u32 val, bool *ci = nullptr);
+
+// Checks whether an operand crosses a page boundary of the MMU
+template <Size S> bool crossesPage(u32 logical) const;
+
+// Translates both parts of an operand that crosses a page boundary
+template <Core C, bool W, Size S> u32 translateAcrossPages(u32 logical, u32 &lo, u32 &hi, bool *ci = nullptr);
 
 // Writes data via the data cache (68030)
 template <Core C, Size S, Flags F = 0> void writeDataCache(u32 addr, u32 val);
