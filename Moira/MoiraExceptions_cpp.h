@@ -136,34 +136,40 @@ Moira::writeStackFrame0011(u16 sr, u32 pc, u32 ea, u16 nr)
 }
 
 template <Core C> void
-Moira::writeStackFrame0111(u16 sr, u32 pc, u16 nr, u16 ssw, u32 addr, u32 dataOut)
+Moira::writeStackFrame0111(u16 sr, u32 pc, u16 nr, const StackFrame &fault, const StackFrame *wb3)
 {
+    // A faulting write is held in write-back buffer 3. If a later write of the
+    // same instruction has faulted, too, the first one has moved on to buffer 2.
+    const StackFrame *wb2 = wb3 ? &fault : nullptr;
+    if (!wb3 && !(fault.ssw & SSW040::RW)) wb3 = &fault;
+
+    auto status = [](const StackFrame *wb) { return u16(wb ? 0x80 | (wb->ssw & 0x7F) : 0); };
+
     // Write-back 1 (unused)
     for (int i = 0; i < 4; i++) push<C, Long>(0);   // PD3 ... PD0
     push<C, Long>(0);                               // WB1A
 
-    // Write-back 2 (unused)
-    push<C, Long>(0);                               // WB2D
-    push<C, Long>(0);                               // WB2A
+    // Write-back 2 (an earlier write that has faulted)
+    push<C, Long>(wb2 ? wb2->data : 0);             // WB2D
+    push<C, Long>(wb2 ? wb2->addr : 0);             // WB2A
 
     // Write-back 3 (the faulting write)
-    bool write = !(ssw & SSW040::RW);
-    push<C, Long>(dataOut);                         // WB3D
-    push<C, Long>(write ? addr : 0);                // WB3A
+    push<C, Long>(wb3 ? wb3->data : 0);             // WB3D
+    push<C, Long>(wb3 ? wb3->addr : 0);             // WB3A
 
     // Fault address
-    push<C, Long>(addr);
+    push<C, Long>(fault.addr);
 
     // Write-back status words
     push<C, Word>(0);                               // WB1S
-    push<C, Word>(0);                               // WB2S
-    push<C, Word>(write ? 0x80 | (ssw & 0x7F) : 0); // WB3S
+    push<C, Word>(status(wb2));                     // WB2S
+    push<C, Word>(status(wb3));                     // WB3S
 
     // Special status word
-    push<C, Word>(ssw);
+    push<C, Word>(fault.ssw);
 
     // Effective address
-    push<C, Long>(addr);
+    push<C, Long>(fault.addr);
 
     // 0111 | Vector offset
     push<C, Word>(0x7000 | nr << 2);
@@ -478,9 +484,14 @@ Moira::execBusError(StackFrame frame, int delay, const Registers *saved)
 
     } else if (cpuModel >= CPUModel::M68EC040) {
 
-        // The write-back buffer 3 holds the data of a faulting write
-        bool write = !(frame.ssw & SSW040::RW);
-        writeStackFrame0111<C>(status, reg.pc0, 2, frame.ssw, frame.addr, write ? frame.data : 0);
+        // The write-back buffers hold the data of a faulting write. At an
+        // instruction boundary, a second write may be pending (see WriteBacks).
+        WriteBacks pending = writeBacks;
+        writeBacks = { };
+        writeStackFrame0111<C>(status, reg.pc0, 2, frame, pending.count == 2 ? &pending.wb[1] : nullptr);
+
+        // A write that faults while the frame is stacked is a double bus fault
+        if (writeBacks.count) throw DoubleFault();
 
     } else if (cpuModel >= CPUModel::M68EC030) {
 
@@ -605,6 +616,9 @@ Moira::processException(const std::exception &exc, const Registers *saved)
             bool deferred = cpuModel <= CPUModel::M68020;
             if (saved && !deferred) restoreRegisters(*saved);
 
+            // The write-backs of an aborted instruction are discarded (68040)
+            writeBacks.count = 0;
+
             // UAE decrements an address register after the access has succeeded
             u16 op = (saved && deferred) ? peekInstr(reg.pc0 & addrMask<C>()) : 0;
             if (saved && deferred) undoPredecrement(be->stackFrame, *saved, op);
@@ -728,6 +742,42 @@ Moira::restoreRegisters(const Registers &saved)
     flags &= ~(State::TRACING | State::TRACE_EXC);
     if (reg.sr.t1) flags |= State::TRACING;
     flags |= State::CHECK_IRQ;
+}
+
+bool
+Moira::holdWriteBack(const BusError &e)
+{
+    // Only the 68040 completes an instruction with a faulted write. A bus
+    // error signaled by the host aborts the instruction as before.
+    if (cpuModel < CPUModel::M68EC040 || e.custom || !(e.stackFrame.ssw & SSW040::ATC)) return false;
+
+    // If both buffers are in use, the instruction is aborted and restarted
+    if (writeBacks.count == 2) return false;
+
+    auto &wb = writeBacks.wb[writeBacks.count++];
+    wb = e.stackFrame;
+
+    // A pending trace exception is taken when the handler returns (see execRte)
+    if (flags & State::TRACE_EXC) {
+        flags &= ~State::TRACE_EXC;
+        wb.ssw |= SSW040::CT;
+    }
+
+    // The access error is taken at the next instruction boundary
+    flags |= State::CHECK_IRQ;
+
+    return true;
+}
+
+bool
+Moira::takePendingWriteBacks()
+{
+    if (!writeBacks.count) return false;
+
+    // The instruction has ended. The frame stacks the address of the next one.
+    execBusError<Core::C68020>(writeBacks.wb[0]);
+
+    return true;
 }
 
 void

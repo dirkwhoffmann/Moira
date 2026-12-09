@@ -164,6 +164,9 @@ protected:
     // A faulted data cycle that the bus error handler may complete (68030)
     DataCycle dataCycle {};
 
+    // Faulted writes that are reported at the next instruction boundary (68040)
+    WriteBacks writeBacks {};
+
     // Set while CAS, CAS2, or TAS accesses its operand (read-modify-write cycle)
     bool rmwCycle {};
     struct RmwGuard {

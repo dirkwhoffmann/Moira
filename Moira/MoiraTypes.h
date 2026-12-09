@@ -529,6 +529,23 @@ struct DataCycle {
     u32 data;                   ///< Value of a completed read
 };
 
+/// Writes that the MMU has rejected and that wait in the write-back buffers (68040)
+/// The 68040 does not abort an instruction if one of its writes faults. The
+/// write stays in a write-back buffer, the instruction ends, and the access
+/// error is taken at the instruction boundary. The frame holds the address of
+/// the next instruction and the "pending write-backs that the access error
+/// exception handler must complete" (MC68040UM 8.4.6). RTE continues behind
+/// the instruction, which is not executed a second time.
+///
+/// Up to two writes are kept. The first one provides the fault address and the
+/// special status word. The frame shows them in the order of the pipeline: the
+/// latest write in write-back 3, the one before in write-back 2.
+struct WriteBacks {
+
+    int count;                  ///< Number of pending writes (0 ... 2)
+    StackFrame wb[2];           ///< Fault address, special status word, and data
+};
+
 /// Bookkeeping of the cycle penalty (68020 only)
 struct CycleBudget {
 
@@ -629,6 +646,7 @@ static constexpr u16 SIZ_L  = 0x0000;   ///< Transfer size: long word
 
 namespace SSW040 {
 
+static constexpr u16 CT     = 0x2000;   ///< Continuation of a pending trace exception
 static constexpr u16 MA     = 0x0800;   ///< Misaligned access
 static constexpr u16 ATC    = 0x0400;   ///< Fault caused by the address translation
 static constexpr u16 LK     = 0x0200;   ///< Locked transfer (read-modify-write)

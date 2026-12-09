@@ -24,7 +24,7 @@ template <Core C> void writeStackFrame0000(u16 sr, u32 pc, u16 nr);
 template <Core C> void writeStackFrame0001(u16 sr, u32 pc, u16 nr);
 template <Core C> void writeStackFrame0010(u16 sr, u32 pc, u32 ia, u16 nr);
 template <Core C> void writeStackFrame0011(u16 sr, u32 pc, u32 ea, u16 nr);
-template <Core C> void writeStackFrame0111(u16 sr, u32 pc, u16 nr, u16 ssw, u32 addr, u32 dataOut);
+template <Core C> void writeStackFrame0111(u16 sr, u32 pc, u16 nr, const StackFrame &fault, const StackFrame *wb3 = nullptr);
 template <Core C> void writeStackFrame1000(StackFrame &frame, u16 sr, u32 pc, u32 ia, u16 nr, u32 addr);
 template <Core C> void writeStackFrame1001(u16 sr, u32 pc, u32 ia, u16 nr);
 template <Core C> void writeStackFrame1010(u16 sr, u32 pc, u16 nr, u16 ssw = 0, u32 addr = 0, u32 dataOut = 0, u16 stageC = 0, u16 stageB = 0, u32 internal = 0);
@@ -56,6 +56,13 @@ void finishFpuOp(int dst, const MFloat80 &old);
 // Emulates an address or bus error
 template <Core C> void execAddressError(StackFrame frame, int delay = 0);
 template <Core C> void execBusError(StackFrame frame, int delay = 0, const Registers *saved = nullptr);
+
+// Keeps a faulted write in a write-back buffer (68040). Returns false if the
+// write cannot be kept, in which case the instruction is aborted.
+bool holdWriteBack(const BusError &e);
+
+// Takes the access error of a pending write-back (returns false if none is pending)
+bool takePendingWriteBacks();
 
 // Emulates an interrupt
 void execInterrupt(u8 level);

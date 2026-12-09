@@ -24,7 +24,7 @@ While the MMU is enabled, the memory access functions (`read8()` ... `write32()`
 
 ## Translation Faults
 
-If an address can't be translated, for example because the page is not present or the access violates the write protection, the MMU signals a bus error. Moira writes the stack frame of the emulated model (format $A or $B on the 68030, format $7 on the 68040), and the operating system's handler takes over. Typically, it loads the missing page and returns with `RTE`, which executes the faulted instruction again.
+If an address can't be translated, for example because the page is not present or the access violates the write protection, the MMU signals a bus error. Moira writes the stack frame of the emulated model (format $A or $B on the 68030, format $7 on the 68040), and the operating system's handler takes over. Typically, it loads the missing page and returns with `RTE`, which executes the faulted instruction again. A faulted write of the 68040 is an exception: the instruction has already ended, and the handler completes the write from the frame.
 
 Restarting the instruction requires Moira to save the registers before each instruction. While the MMU is enabled, this is always done, independently of `MOIRA_EMULATE_BUS_ERROR`. See [Emulating Bus Errors](/guides/howto/HowToEmulateBusErrors) for details about the stack frames and the restart.
 

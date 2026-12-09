@@ -1060,6 +1060,9 @@ catch (BusError &e)
 {
     // Tell the fault handler whether the access was a read or a write and what data it carried
     if constexpr (C == Core::C68020) { e.stackFrame.write = true; e.stackFrame.data = val; completeBusError<S, true>(e, logical); }
+
+    // The 68040 keeps a write that the MMU has rejected, and the instruction goes on
+    if constexpr (C == Core::C68020) { if (holdWriteBack(e)) return; }
     throw;
 }
 
