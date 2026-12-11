@@ -128,6 +128,8 @@ protected:
     PrefetchQueue queue {};
 
     // Speed trackers (68020 only)
+    bool is68030() const { return cpuModel == CPUModel::M68030 || cpuModel == CPUModel::M68EC030; }
+
     CycleBudget budget {};
 
     // Difference from the 68020 compare tables (MC68030UM 11.6.1 and 11.6.8).
