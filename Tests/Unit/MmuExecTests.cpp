@@ -2700,6 +2700,54 @@ TEST_CASE("Instruction cache hits keep the 68020 table timing" * doctest::skip(!
     }
 }
 
+TEST_CASE("JSR, BSR and RTS instruction-cache timing" * doctest::skip(!MOIRA_EMULATE_ICACHE))
+{
+    const u32 pc = TestCPU::codeStart;
+    const u32 sub = pc + 0x40;
+    for (auto model : { CPUModel::M68020, CPUModel::M68EC030, CPUModel::M68030 }) {
+        const bool m030 = model != CPUModel::M68020;
+        struct Call { u16 opcode, ext1, ext2; int length, clocks020, clocks030; };
+        for (Call call : {
+            Call{0x4E90, 0, 0, 2, 4, 6},                 // JSR (A0)
+            Call{0x4EA8, 0, 0, 4, 5, 8},                 // JSR (0,A0)
+            Call{0x4EB0, 0, 0, 4, 7, 10},                // JSR (0,A0,D0.W)
+            Call{0x4EB8, u16(sub), 0, 4, 4, 6},          // JSR abs.W
+            Call{0x4EB9, 0, u16(sub), 6, 4, 6},          // JSR abs.L
+            Call{0x4EBA, 0x003E, 0, 4, 5, 8},            // JSR (d16,PC)
+            Call{0x4EBB, 0x003E, 0, 4, 7, 10},           // JSR (d8,PC,D0.W)
+            Call{0x613E, 0, 0, 2, 7, 6},                 // BSR.B
+            Call{0x6100, 0x003E, 0, 4, 7, 6},            // BSR.W
+            Call{0x61FF, 0, 0x003E, 6, 7, 6}             // BSR.L
+        }) {
+            CAPTURE(int(model));
+            CAPTURE(call.opcode);
+            TestCPU cpu(model);
+            cpu.portDsack = DSACK_32;
+            cpu.setCACR(CACR::E);
+            cpu.setA(0, sub);
+            cpu.setD(0, 0);
+            cpu.write16(sub, 0x4E75);                    // RTS
+            cpu.run({ call.opcode, call.ext1, call.ext2 }, 2);
+            // Measure two calls and two returns so an odd clock carried by
+            // syncCyclePenalty is included in the observed elapsed time.
+            auto start = cpu.getClock();
+            for (int i = 0; i < 2; i++) {
+                cpu.jump(pc);
+                cpu.execute();
+                REQUIRE(cpu.getPC0() == sub);
+            }
+            CHECK(cpu.getClock() - start == 2 * (m030 ? call.clocks030 : call.clocks020));
+            start = cpu.getClock();
+            for (int i = 0; i < 2; i++) {
+                cpu.jump(sub);
+                cpu.execute();
+                REQUIRE(cpu.getPC0() == pc + call.length);
+            }
+            CHECK(cpu.getClock() - start == 2 * (m030 ? 9 : 10));
+        }
+    }
+}
+
 TEST_CASE("An expired DBcc refills from the instruction cache")
 {
     enum { Warm, Cold, Disabled };

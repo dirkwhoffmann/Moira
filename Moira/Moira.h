@@ -128,6 +128,8 @@ protected:
     PrefetchQueue queue {};
 
     // Speed trackers (68020 only)
+    bool is68030() const { return cpuModel == CPUModel::M68030 || cpuModel == CPUModel::M68EC030; }
+
     CycleBudget budget {};
     
     // Current value on the IPL (Interrupt Priority Level) pins
