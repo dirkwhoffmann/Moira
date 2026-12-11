@@ -290,10 +290,11 @@ DCache::write(u32 addr, bool supervisor, u32 mask, u32 value, bool ci)
         auto &d = data[slot(addr)];
         d = (d & ~mask) | (value & mask);
 
-    } else if (writeAllocate && !frozen && !ci && full) {
+    } else if (writeAllocate && !frozen && !ci) {
 
-        // An aligned longword write creates an entry
-        insert(addr, supervisor, value);
+        // On a partial write miss, clear the selected valid bit and keep the tag.
+        if (full) insert(addr, supervisor, value);
+        else invalidate(addr);
     }
 }
 
