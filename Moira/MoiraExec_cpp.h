@@ -3811,9 +3811,9 @@ Moira::execMovepDxEa(u16 opcode)
     }
     prefetch<C, POLL>();
 
-    //           00  10  20        00  10  20        00  10  20
-    //           .b  .b  .b        .w  .w  .w        .l  .l  .l
-    CYCLES_DI   ( 0,  0,  0,       16, 16, 11,       24, 24, 17)
+    // MC68030UM 11.6.7 includes the displacement and all peripheral accesses.
+    const bool mc68030 = cpuModel == CPUModel::M68030 || cpuModel == CPUModel::M68EC030;
+    CYCLES_DI(0, 0, 0, 16, 16, mc68030 ? 10 : 11, 24, 24, mc68030 ? 14 : 17)
 
     FINALIZE
 }
@@ -3851,9 +3851,9 @@ Moira::execMovepEaDx(u16 opcode)
     writeD<S>(dst, dx);
     prefetch<C>();
 
-    //           00  10  20        00  10  20        00  10  20
-    //           .b  .b  .b        .w  .w  .w        .l  .l  .l
-    CYCLES_DI   ( 0,  0,  0,       16, 16, 12,       24, 24, 18)
+    // MC68030UM 11.6.7 includes the displacement and all peripheral accesses.
+    const bool mc68030 = cpuModel == CPUModel::M68030 || cpuModel == CPUModel::M68EC030;
+    CYCLES_DI(0, 0, 0, 16, 16, mc68030 ? 10 : 12, 24, 24, mc68030 ? 14 : 18)
 
     FINALIZE
 }
