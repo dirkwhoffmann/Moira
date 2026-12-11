@@ -212,6 +212,9 @@ MMU030::translate(u32 addr, u8 fc, bool write, bool *ci, bool rmw)
         if (testTT(ttx, addr, fc, !write)) { if (ci) *ci = ttx & (1 << 10); return addr; }
     }
 
+    // An unmatched access bypasses the page tables when TC.E is clear.
+    if (!isEnabled()) return addr;
+
     // Both cycles of a read-modify-write operation count as a write, for the
     // write protection and for the modified bit: "An access is considered to
     // be a write for updating purposes if either the R/W or RMC signal is low"

@@ -163,6 +163,29 @@ TEST_CASE("Disabled")
     CHECK(cpu.reg.d[0] == 0xCAFEBABE);
 }
 
+TEST_CASE("Transparent cache inhibition with TC.E clear")
+{
+    for (bool second : { false, true }) {
+        for (bool inhibit : { false, true }) {
+            CAPTURE(second);
+            CAPTURE(inhibit);
+            TestCPU cpu;
+            cpu.setCACR(CACR::ED);
+            // Match supervisor data reads at 0x00xxxxxx (MC68030UM 9.7.3).
+            u32 tt = 0x8250 | (inhibit ? 0x400 : 0);
+            if (second) cpu.mmu.mmu030.setTT1(tt); else cpu.mmu.mmu030.setTT0(tt);
+
+            cpu.setA(0, 0x20000);
+            cpu.write32(0x20000, 0x11223344);
+            cpu.run({ 0x2010 });                    // MOVE.L (A0),D0
+            REQUIRE(cpu.getD(0) == 0x11223344);
+            cpu.write32(0x20000, 0x55667788);       // External writer
+            cpu.run({ 0x2010 });
+            CHECK(cpu.getD(0) == (inhibit ? 0x55667788 : 0x11223344));
+        }
+    }
+}
+
 TEST_CASE("Short Tables")
 {
     TestCPU cpu;
