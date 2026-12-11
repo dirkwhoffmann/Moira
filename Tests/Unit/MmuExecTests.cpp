@@ -2690,6 +2690,33 @@ TEST_CASE("Peek (68040)")
     }
 }
 
+TEST_CASE("MOVEP instruction timing" * doctest::skip(!MOIRA_EMULATE_ICACHE))
+{
+    for (auto model : { CPUModel::M68020, CPUModel::M68EC030, CPUModel::M68030 }) {
+        for (bool write : { false, true }) {
+            for (bool longword : { false, true }) {
+                CAPTURE(int(model));
+                CAPTURE(write);
+                CAPTURE(longword);
+                TestCPU cpu(model);
+                cpu.portDsack = DSACK_32;
+                cpu.setCACR(CACR::E);
+                cpu.setA(0, dataBase);
+                u16 opcode = 0x0108 | (write ? 0x80 : 0) | (longword ? 0x40 : 0);
+                cpu.run({ opcode, 0 });             // Warm the instruction cache
+                auto start = cpu.getClock();
+                for (int i = 0; i < 2; i++) {
+                    cpu.jump(TestCPU::codeStart);
+                    cpu.execute();
+                }
+                int clocks = longword ? 14 : 10;    // MC68030UM 11.6.7
+                if (model == CPUModel::M68020) clocks = (longword ? 18 : 12) - int(write);
+                CHECK(cpu.getClock() - start == 2 * clocks);
+            }
+        }
+    }
+}
+
 TEST_CASE("Instruction cache and CIIN" * doctest::skip(!MOIRA_EMULATE_ICACHE))
 {
     // Executes four NOPs at dataBase twice and returns the longword reads of the second pass
