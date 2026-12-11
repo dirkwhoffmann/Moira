@@ -1987,6 +1987,8 @@ Moira::execCmp(u16 opcode)
     int src = _____________xxx(opcode);
     int dst = ____xxx_________(opcode);
 
+    if constexpr (C == Core::C68020) budget.penalty += cmpEaAdjustment030<M>();
+
     u32 ea, data;
     readOp<C, M, S, STD_AE_FRAME>(src, &ea, &data);
 
@@ -2031,6 +2033,8 @@ Moira::execCmpa(u16 opcode)
 
     int src = _____________xxx(opcode);
     int dst = ____xxx_________(opcode);
+
+    if constexpr (C == Core::C68020) budget.penalty += cmpEaAdjustment030<M>();
 
     u32 ea, data;
     readOp<C, M, S, STD_AE_FRAME>(src, &ea, &data);

@@ -129,6 +129,16 @@ protected:
 
     // Speed trackers (68020 only)
     CycleBudget budget {};
+
+    // Difference from the 68020 compare tables (MC68030UM 11.6.1 and 11.6.8).
+    // For indexed modes, the extension word is still in IRC before readOp.
+    template <Mode M> int cmpEaAdjustment030() const {
+        if (cpuModel != CPUModel::M68030 && cpuModel != CPUModel::M68EC030) return 0;
+        if constexpr (M == Mode::IX || M == Mode::IXPC) return (queue.irc & 0x0100) ? 0 : -1;
+        if constexpr (M == Mode::AI || M == Mode::PI || M == Mode::PD ||
+                      M == Mode::DI || M == Mode::DIPC) return -1;
+        return 0;
+    }
     
     // Current value on the IPL (Interrupt Priority Level) pins
     u8 ipl {};

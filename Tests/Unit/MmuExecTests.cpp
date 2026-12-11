@@ -2668,6 +2668,39 @@ TEST_CASE("Instruction cache and CIIN" * doctest::skip(!MOIRA_EMULATE_ICACHE))
     CHECK(secondPass(CPUModel::M68020, true) == 0);
 }
 
+TEST_CASE("CMP and CMPA effective address timing" * doctest::skip(!MOIRA_EMULATE_ICACHE))
+{
+    for (auto model : { CPUModel::M68020, CPUModel::M68EC030, CPUModel::M68030 }) {
+        const bool m030 = model != CPUModel::M68020;
+        // The instruction cache is warm. The data cache is disabled (MC68030UM 11.6).
+        struct EA { u16 bits; int clocks020, clocks030; }; // Fetch effective address
+        for (EA ea : { EA{0x10, 4, 3}, EA{0x18, 4, 3}, EA{0x20, 5, 4}, // (An), (An)+, -(An)
+                       EA{0x28, 5, 4}, EA{0x30, 7, 6},                 // (d16,An), (d8,An,Xn)
+                       EA{0x3A, 5, 4}, EA{0x3B, 7, 6}, EA{0x38, 4, 4} }) { // PC-relative, abs.W
+            for (u16 base : { 0xB040, 0xB0C0 }) { // CMP.W or CMPA.W
+                CAPTURE(int(model));
+                CAPTURE(ea.bits);
+                CAPTURE(base);
+                TestCPU cpu(model);
+                cpu.portDsack = DSACK_32;
+                cpu.setCACR(CACR::E);
+                cpu.setA(0, dataBase);
+                cpu.setD(0, 0);
+                cpu.run({ u16(base | ea.bits), 0x0000, 0x4E71 }, 1);
+
+                // syncCyclePenalty carries odd clocks into the next instruction.
+                auto start = cpu.getClock();
+                for (int i = 0; i < 2; i++) {
+                    cpu.jump(TestCPU::codeStart);
+                    cpu.execute();
+                }
+                int operation = base == 0xB040 ? 2 : 4;
+                CHECK(cpu.getClock() - start == 2 * (operation + (m030 ? ea.clocks030 : ea.clocks020)));
+            }
+        }
+    }
+}
+
 TEST_CASE("Instruction cache hits keep the 68020 table timing" * doctest::skip(!MOIRA_EMULATE_ICACHE))
 {
     for (auto model : { CPUModel::M68020, CPUModel::M68030 }) {
