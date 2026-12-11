@@ -889,6 +889,32 @@ TEST_CASE("68EC030")
 
 constexpr u32 dataBase = 0x20000;
 
+TEST_CASE("Partial write allocation across user and supervisor tags")
+{
+    for (bool word : { false, true }) {
+        for (bool allocate : { false, true }) {
+            CAPTURE(word);
+            CAPTURE(allocate);
+            TestCPU cpu;
+            cpu.setCACR(CACR::ED | (allocate ? CACR::WA : 0));
+            cpu.setA(0, dataBase);
+            cpu.setD(1, 0xAABB);
+            cpu.write32(dataBase, 0x11223344);
+            cpu.run({ 0x2010 });                    // Supervisor fills the cache
+            REQUIRE(cpu.getD(0) == 0x11223344);
+
+            auto sr = cpu.getSR();
+            cpu.setSR(sr & ~0x2000);
+            cpu.run({ u16(word ? 0x3081 : 0x1081) });  // MOVE.W/B D1,(A0)
+            cpu.setSR(sr);
+            u32 updated = word ? 0xAABB3344 : 0xBB223344;
+            REQUIRE(cpu.read32(dataBase) == updated);
+            cpu.run({ 0x2010 });
+            CHECK(cpu.getD(0) == (allocate ? updated : 0x11223344));
+        }
+    }
+}
+
 TEST_CASE("Data Cache")
 {
     // Without a cache, data accesses always reach the bus
