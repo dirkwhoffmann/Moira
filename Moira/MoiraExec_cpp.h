@@ -5837,7 +5837,7 @@ Moira::execCpush(u16 opcode)
 }
 
 template <Core C> void
-Moira::move16(u32 src, u32 dst)
+Moira::move16Block(u32 src, u32 dst)
 {
     // MOVE16 transfers a complete line. The lower four address bits are ignored.
     src &= ~15;
@@ -5858,7 +5858,7 @@ Moira::execMove16PiPi(u16 opcode)
     int ay = xxxx____________(queue.irc) & 7;
     readExt<C>();
 
-    move16<C>(readA(ax), readA(ay));
+    move16Block<C>(readA(ax), readA(ay));
 
     // If Ax and Ay are the same register, it is incremented only once
     if (ax != ay) writeA(ax, readA(ax) + 16);
@@ -5879,7 +5879,7 @@ Moira::execMove16PiAl(u16 opcode)
     int ay = _____________xxx(opcode);
     u32 dst = readI<C, Long>();
 
-    move16<C>(readA(ay), dst);
+    move16Block<C>(readA(ay), dst);
     writeA(ay, readA(ay) + 16);
 
     prefetch<C, POLL>();
@@ -5897,7 +5897,7 @@ Moira::execMove16AlPi(u16 opcode)
     int ay = _____________xxx(opcode);
     u32 src = readI<C, Long>();
 
-    move16<C>(src, readA(ay));
+    move16Block<C>(src, readA(ay));
     writeA(ay, readA(ay) + 16);
 
     prefetch<C, POLL>();
@@ -5915,7 +5915,7 @@ Moira::execMove16AiAl(u16 opcode)
     int ay = _____________xxx(opcode);
     u32 dst = readI<C, Long>();
 
-    move16<C>(readA(ay), dst);
+    move16Block<C>(readA(ay), dst);
 
     prefetch<C, POLL>();
 
@@ -5932,7 +5932,7 @@ Moira::execMove16AlAi(u16 opcode)
     int ay = _____________xxx(opcode);
     u32 src = readI<C, Long>();
 
-    move16<C>(src, readA(ay));
+    move16Block<C>(src, readA(ay));
 
     prefetch<C, POLL>();
 
